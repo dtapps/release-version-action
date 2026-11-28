@@ -1,0 +1,84 @@
+name: 'Release Version'
+description: '解析正式版与预发布版本号，推导 nightly 版本，并校验版本号与 Git Tag。'
+author: 'dtapps'
+branding:
+  icon: 'tag'
+  color: 'blue'
+
+inputs:
+  mode:
+    description: '运行模式：parse / validate'
+    required: true
+    default: 'parse'
+  version:
+    description: '待解析或校验的版本号；default_nightly=true 时可为空'
+    required: false
+    default: ''
+  commit:
+    description: '仅 parse：透传 40 位小写十六进制提交 SHA'
+    required: false
+    default: ${{ github.sha }}
+  default_nightly:
+    description: '仅 parse：version 为空时按 nightly 处理'
+    required: false
+    default: 'false'
+  nightly_base_version:
+    description: 'nightly 基版本 X.Y.Z，设置后补丁号加一'
+    required: false
+    default: ''
+  nightly_date:
+    description: 'nightly 日期 YYYYMMDD，未设置时使用当天'
+    required: false
+    default: ''
+  nightly_fallback:
+    description: '无正式版 Tag 时的策略：zero / prerelease / prerelease_bump / prerelease_or_zero / error'
+    required: false
+    default: 'zero'
+  fetch_tags:
+    description: '是否尽力拉取远端 Git Tag'
+    required: false
+    default: 'true'
+  allow_existing_nightly:
+    description: '校验时是否允许同名 nightly Tag 已存在'
+    required: false
+    default: 'false'
+
+outputs:
+  tag:
+    description: '归一化后的 Git Tag / Release 版本号'
+  version:
+    description: '去掉 v / V 前缀的版本号'
+  prerelease:
+    description: '是否为预发布版本：true / false'
+  version_type:
+    description: '版本类型：正式版 / 预发布'
+  channel:
+    description: '发布渠道：stable / rc / beta / alpha / nightly'
+  version_base:
+    description: '三段数字打包基版本'
+  version_pkg:
+    description: '将短横线替换为波浪号的打包版本'
+  pre_note:
+    description: '人类可读的版本摘要'
+  commit:
+    description: 'parse 输入的有效提交 SHA，否则为空字符串'
+  head_commit:
+    description: '当前 HEAD 的完整提交 SHA'
+  commit_full:
+    description: '当前 HEAD 的完整提交 SHA，兼容输出'
+  commit_short:
+    description: '当前 HEAD 的短提交 SHA'
+  nightly_base:
+    description: '自动推导 nightly 时使用的基版本'
+  validated:
+    description: 'validate 校验通过时为 true'
+  tag_exists:
+    description: 'validate：同名 Tag 是否存在'
+  latest_stable:
+    description: 'validate：数值最大的严格正式版 Tag'
+  tag_commit:
+    description: 'validate：同名 Tag 指向的提交 SHA'
+
+runs:
+  using: 'docker'
+  image: 'Dockerfile'

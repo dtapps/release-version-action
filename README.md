@@ -1,0 +1,236 @@
+# release-version-action（GitHub Action）
+
+[![Release](https://img.shields.io/github/v/release/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/releases) [![Go Version](https://img.shields.io/github/go-mod/go-version/dtapps/release-version-action?style=flat)](https://go.dev/) [![License](https://img.shields.io/github/license/dtapps/release-version-action?style=flat)](LICENSE) [![Stars](https://img.shields.io/github/stars/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/stargazers) [![Issues](https://img.shields.io/github/issues/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/issues)
+
+在 GitHub Actions 中解析发版版本号、推导 nightly 版本，并校验版本号与 Git Tag。与 [CNB 版 release-version](https://cnb.cool/dtapp/plugins/release-version) 使用相同的版本规则，参数由 `settings` 改为 `with`，输出通过步骤 `outputs` 传递。
+
+## 功能
+
+- 解析正式版和 `rc`、`beta`、`alpha`、`nightly` 预发布版本
+- 根据最近正式版 Tag 或指定基版本推导 nightly
+- 校验重复 Tag、正式版新旧关系，可选允许同日重跑 nightly
+- 输出版本号、渠道、打包版本和提交信息
+- 不创建、删除或移动 Release / Git Tag
+
+## 快速开始
+
+```yaml
+name: Resolve version
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析版本号
+        id: version
+        uses: dtapps/release-version-action@main
+        with:
+          mode: parse
+          version: '1.2.3-rc.1'
+
+      - name: 使用输出版本
+        env:
+          VERSION_TAG: ${{ steps.version.outputs.tag }}
+        run: printf '%s\n' "$VERSION_TAG"
+```
+
+生产环境建议将 `@main` 替换为已验证的版本 Tag 或 commit SHA。
+
+## 输入
+
+GitHub Actions 会将 `with` 参数转换为容器内的 `INPUT_*` 环境变量。布尔值使用 `true` / `false`。
+
+| 参数                     | 类型    | 默认值              | 说明                                                                                             |
+|--------------------------|---------|---------------------|--------------------------------------------------------------------------------------------------|
+| `mode`                   | string  | 无，必填            | `parse` / `validate`                                                                             |
+| `version`                | string  | `""`                | 待解析或校验的版本号；`validate` 必须传具体 Tag。`parse` 下设置 `default_nightly: true` 时可为空 |
+| `commit`                 | string  | `${{ github.sha }}` | 仅 `parse`：透传提交，只接受 40 位小写十六进制 SHA，非法值输出空字符串                           |
+| `default_nightly`        | boolean | `false`             | 仅 `parse`：`version` 为空或全是空白时按 `nightly` 处理                                          |
+| `nightly_base_version`   | string  | `""`                | nightly 基版本 `X.Y.Z`；设置后不再读取 Git Tag，并在补丁号上加一                                 |
+| `nightly_date`           | string  | `""`                | 覆盖 nightly 日期，格式 `YYYYMMDD`；否则取 `nightly.YYYYMMDD` 中的日期，再回退到当天             |
+| `nightly_fallback`       | string  | `zero`              | 找不到正式版 Tag 时的策略，见下文                                                                |
+| `fetch_tags`             | boolean | `true`              | 是否尽力执行 `git fetch --tags --quiet --force`；失败只告警，继续使用本地 Tag                    |
+| `allow_existing_nightly` | boolean | `false`             | 校验时是否允许同名 nightly Tag 已存在；对其他渠道无效                                            |
+
+### nightly_fallback
+
+仅在未设置 `nightly_base_version`，且仓库找不到严格匹配 `vX.Y.Z` / `VX.Y.Z` 的正式版 Tag 时生效。
+
+| 值                   | 行为                                                                                       |
+|----------------------|--------------------------------------------------------------------------------------------|
+| `zero`               | 从 `0.0.0` 开始，补丁号加一，生成 `v0.0.1-nightly.YYYYMMDD`                                |
+| `prerelease`         | 取数值最大的预发布版本核心，不增加补丁号；没有预发布 Tag 时回退到 `zero`                   |
+| `prerelease_bump`    | 取数值最大的预发布版本核心，并增加补丁号；没有预发布 Tag 时回退到 `zero`                   |
+| `prerelease_or_zero` | 优先取数值最大的预发布版本核心且不增加补丁号；没有预发布 Tag 时使用 `0.0.0` 且不增加补丁号 |
+| `error`              | 直接失败，避免缺少基准时生成错误的 nightly 版本                                            |
+
+## 版本号规则
+
+- 删除输入中的所有空白字符。
+- 只允许字母、数字以及 `.`、`_`、`+`、`-`。
+- 输入不以 `v` 或 `V` 开头时补充小写 `v`；已有大写 `V` 会保留。
+- 根据末尾的 `-rc`、`-beta`、`-alpha`、`-nightly` 识别渠道，大小写不敏感。
+- 未命中上述后缀的版本按正式版处理，例如 `v1.2.3-hotfix` 的 `channel` 为 `stable`。
+- 这是兼容现有发布脚本的白名单规则，不是严格的 SemVer 校验器。
+
+| 输入                      | 输出 Tag                  | prerelease | channel   |
+|---------------------------|---------------------------|------------|-----------|
+| `1.2.3`                   | `v1.2.3`                  | `false`    | `stable`  |
+| `V1.2.3-RC.1`             | `V1.2.3-RC.1`             | `true`     | `rc`      |
+| `v1.2.3-beta.2`           | `v1.2.3-beta.2`           | `true`     | `beta`    |
+| `v1.2.3-alpha.1.2`        | `v1.2.3-alpha.1.2`        | `true`     | `alpha`   |
+| `v1.2.3-nightly.20261128` | `v1.2.3-nightly.20261128` | `true`     | `nightly` |
+| `v1.2.3-hotfix`           | `v1.2.3-hotfix`           | `false`    | `stable`  |
+| `nightly`                 | 自动推导                  | `true`     | `nightly` |
+| `nightly.20261128`        | 使用指定日期自动推导      | `true`     | `nightly` |
+
+普通版本解析不需要 Git 仓库。只有输入为 `nightly` / `nightly.YYYYMMDD` 且未设置 `nightly_base_version` 时才需要读取 Tag。未指定 nightly 日期时，优先使用 `TZ`，其次使用运行环境本地时区，均不可用时回退 UTC。
+
+## 输出
+
+通过 `${{ steps.<step-id>.outputs.<output-name> }}` 读取。
+
+### parse
+
+| 输出           | 说明                                                          |
+|----------------|---------------------------------------------------------------|
+| `tag`          | 归一化后的 Git Tag / Release 版本号                           |
+| `version`      | 去掉 `v` / `V` 前缀的版本号                                   |
+| `prerelease`   | `true` / `false`                                              |
+| `version_type` | `正式版` / `预发布`                                           |
+| `channel`      | `stable` / `rc` / `beta` / `alpha` / `nightly`                |
+| `version_base` | 三段数字打包基版本                                            |
+| `version_pkg`  | 将 `-` 替换为 `~` 的打包版本                                  |
+| `pre_note`     | 人类可读的版本摘要                                            |
+| `commit`       | 上游 `commit` 输入；只接受 40 位小写十六进制 SHA，否则为 `""` |
+| `head_commit`  | 当前 `HEAD` 的完整提交 SHA；工作区可读取 Git HEAD 时输出      |
+| `commit_full`  | 同 `head_commit`                                              |
+| `commit_short` | 当前 `HEAD` 的短提交 SHA；工作区可读取 Git HEAD 时输出        |
+| `nightly_base` | 仅自动推导 nightly 时输出，表示加一后的基版本                 |
+
+### validate
+
+仅在校验通过时输出。
+
+| 输出            | 说明                                                |
+|-----------------|-----------------------------------------------------|
+| `validated`     | 固定为 `true`                                       |
+| `tag`           | 归一化后的 Tag                                      |
+| `prerelease`    | `true` / `false`                                    |
+| `tag_exists`    | 同名 Tag 是否存在；允许覆盖的 nightly 场景为 `true` |
+| `latest_stable` | 数值最大的严格正式版 Tag；没有时为 `""`             |
+| `tag_commit`    | 同名 Tag 指向的完整提交 SHA；Tag 不存在时为 `""`    |
+| `head_commit`   | 当前 `HEAD` 的完整提交 SHA                          |
+
+## 配置示例
+
+### 解析并校验正式版
+
+```yaml
+permissions:
+  contents: read
+
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+
+  - name: 解析版本号
+    id: resolve
+    uses: dtapps/release-version-action@main
+    with:
+      mode: parse
+      version: '1.2.3'
+      fetch_tags: false
+
+  - name: 校验版本号与 Tag
+    id: validate
+    uses: dtapps/release-version-action@main
+    with:
+      mode: validate
+      version: ${{ steps.resolve.outputs.tag }}
+      fetch_tags: true
+```
+
+### 空版本默认 nightly
+
+```yaml
+- name: 解析 nightly
+  id: resolve
+  uses: dtapps/release-version-action@main
+  with:
+    mode: parse
+    default_nightly: true
+    fetch_tags: true
+    nightly_fallback: error
+
+- name: 校验 nightly
+  id: validate
+  uses: dtapps/release-version-action@main
+  with:
+    mode: validate
+    version: ${{ steps.resolve.outputs.tag }}
+    fetch_tags: true
+    allow_existing_nightly: true
+```
+
+`allow_existing_nightly: true` 仅允许校验通过。Action 本身不会删除或重建 Release / Tag。
+
+### 固定 nightly 基版本和日期
+
+```yaml
+- name: 解析固定 nightly
+  id: resolve
+  uses: dtapps/release-version-action@main
+  with:
+    mode: parse
+    version: nightly
+    nightly_base_version: '1.2.9'
+    nightly_date: '20261128'
+    fetch_tags: false
+```
+
+输出为 `v1.2.10-nightly.20261128`，`nightly_base` 为 `1.2.10`。
+
+## 校验规则
+
+- 同名正式版、`rc`、`beta`、`alpha` Tag 已存在时失败。
+- 同名 nightly Tag 已存在时，只有 `allow_existing_nightly: true` 才通过。
+- 正式版按 major / minor / patch 数值比较，不使用字符串排序。
+- “最近正式版”只认严格的 `vX.Y.Z` / `VX.Y.Z` Tag，忽略预发布、四段版本和格式不完整的历史 Tag。
+- 预发布版本不与正式版比较新旧。
+- 参数非法、Git 命令失败、Tag 重复或正式版版本过旧都会以非零退出码结束。
+
+## 权限与排障
+
+- 声明 `permissions: contents: read`，不要授予不必要的写权限。
+- 自动推导 nightly 和 `validate` 需要 Git 仓库。建议先使用 `actions/checkout@v4`，并设置 `fetch-depth: 0`。
+- `fetch_tags: true` 会复用检出仓库的 Git 凭据拉取远端 Tag；离线场景可设置为 `false`。
+- 拉取 Tag 失败只告警并继续使用本地 Tag；需要完整基准时应检查凭据、远端访问和本地 Tag。
+- `nightly_base_version` 设置后不再读取 Tag，适合无 Git 仓库的纯解析场景。
+- Action 不会修改 Release / Tag，发布或覆盖操作由后续步骤负责。
+
+## 本地开发
+
+需要 Go 1.27.4 及以上版本。
+
+```bash
+go build -o release-version-action .
+go test ./...
+```
+
+Docker Action 会将 `with` 参数注入为 `INPUT_*` 环境变量，并将步骤输出写入 `GITHUB_OUTPUT` 指定的文件。本地运行时可模拟这两个变量，同时设置 `GITHUB_WORKSPACE` 指向 Git 仓库。
+
+## 许可证
+
+MIT License

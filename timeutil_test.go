@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,5 +34,33 @@ func TestDisplayTimeUsesLocalTimezone(t *testing.T) {
 	}
 	if got := displayTime("2024-01-01", location); got != "2024-01-01" {
 		t.Fatalf("displayTime() = %q, want 2024-01-01", got)
+	}
+}
+
+func TestPrintTimeInfo(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := time.Now().In(location).Add(-time.Second)
+	var output bytes.Buffer
+	printTimeInfo(&output)
+	after := time.Now().In(location).Add(time.Second)
+
+	const prefix = "当前时间: "
+	const suffix = "，时区: Asia/Shanghai (+08:00)\n"
+	text := output.String()
+	if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) {
+		t.Fatalf("output = %q, want current time and Asia/Shanghai (+08:00)", text)
+	}
+	timeText := strings.TrimSuffix(strings.TrimPrefix(text, prefix), suffix)
+	printed, err := time.ParseInLocation(time.DateTime, timeText, location)
+	if err != nil {
+		t.Fatalf("parse printed time %q: %v", timeText, err)
+	}
+	if printed.Before(before) || printed.After(after) {
+		t.Fatalf("printed time = %s, want between %s and %s", printed, before, after)
 	}
 }

@@ -53,6 +53,12 @@ func TestRunParse(t *testing.T) {
 	if err := run(&stdout, &stderr); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
+	if !strings.HasPrefix(stdout.String(), "版本号: ") || strings.Contains(stdout.String(), "当前时间: ") {
+		t.Fatalf("stdout = %q, want only version output", stdout.String())
+	}
+	if !strings.HasPrefix(stderr.String(), "当前时间: ") {
+		t.Fatalf("stderr = %q, want startup time info", stderr.String())
+	}
 	for _, want := range []string{
 		"channel=beta\n",
 		"commit=\n",
@@ -69,8 +75,19 @@ func TestRunParse(t *testing.T) {
 	if strings.Contains(stdout.String(), "set-output") {
 		t.Fatalf("stdout contains deprecated command: %s", stdout.String())
 	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q", stderr.String())
+}
+
+func TestRunPrintsTimeInfoBeforeSettingsValidation(t *testing.T) {
+	clearActionEnv(t)
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err == nil {
+		t.Fatal("run() should fail without required settings")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty output", stdout.String())
+	}
+	if !strings.HasPrefix(stderr.String(), "当前时间: ") {
+		t.Fatalf("stderr = %q, want startup time info before validation error", stderr.String())
 	}
 }
 

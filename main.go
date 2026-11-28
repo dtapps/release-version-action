@@ -32,6 +32,8 @@ func main() {
 }
 
 func run(stdout, stderr io.Writer) error {
+	printTimeInfo(stderr)
+
 	cfg, err := readSettings()
 	if err != nil {
 		return err

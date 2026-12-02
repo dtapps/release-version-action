@@ -8,11 +8,11 @@ displayName: GitHub Release 处理版本 Action 使用
 
 version: '1.0.0'
 
-summary: 在 GitHub Actions 中解析发版版本号、推导 nightly，并校验版本号与 Git Tag。
+summary: 在 GitHub Actions 中解析发版版本号、空版本自动生成时间戳、推导 nightly，并校验版本号与 Git Tag。
 
 license: MIT
 
-description: "帮助用户在 GitHub Actions 中配置 dtapps/release-version-action，解析正式版和 rc、beta、alpha、nightly 版本，推导 nightly 版本号，并校验版本号与 Git Tag。适用于 with 参数选择、步骤输出映射、nightly 基版本与回退策略配置、重复 Tag 校验及权限和 Git 失败排障。"
+description: "帮助用户在 GitHub Actions 中配置 dtapps/release-version-action，解析正式版和 rc、beta、alpha、nightly 版本，空版本按本地时区生成 vYYYYMMDDHHmmss 时间戳版本号，推导 nightly 版本号，并校验版本号与 Git Tag。适用于 with 参数选择、空版本默认策略、步骤输出映射、nightly 基版本与回退策略配置、重复 Tag 校验及权限和 Git 失败排障。"
 
 ---
 
@@ -24,7 +24,7 @@ description: "帮助用户在 GitHub Actions 中配置 dtapps/release-version-ac
 
 `dtapps/release-version-action@main`
 
-- `mode: parse`：归一化版本号、识别预发布渠道、推导 nightly，并输出版本和提交信息。
+- `mode: parse`：归一化版本号、识别预发布渠道、推导 nightly，并输出版本和提交信息；`version` 为空时自动生成时间戳版本号。
 - `mode: validate`：校验具体版本号与 Git Tag，检查重复 Tag 和正式版新旧关系。
 
 只处理 Action 配置和使用，不涉及源码构建。生产环境建议将 `@main` 替换为已验证的版本 Tag 或 commit SHA。
@@ -32,7 +32,7 @@ description: "帮助用户在 GitHub Actions 中配置 dtapps/release-version-ac
 ## 配置前确认
 
 - 确认目标仓库、版本号来源和发布渠道。
-- 定时发布需要空版本默认 nightly 时，设置 `default_nightly: true`。
+- `version` 为空或全是空白时，Action 始终按本地时区生成 `vYYYYMMDDHHmmss`；`default_nightly` 已是兼容保留项，不再改变空版本行为。需要 nightly 时显式设置 `version: nightly`。
 - 自动推导 nightly 前，确认使用最近正式版 Tag，还是显式指定 `nightly_base_version`。
 - 没有正式版 Tag 时，确认 `nightly_fallback` 策略；不确定基准时使用 `error`。
 - `validate` 必须接收 `parse` 输出的具体 Tag，不能直接传裸 `nightly`。
@@ -57,17 +57,17 @@ permissions:
 
 GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值使用 `true` / `false`。
 
-| 参数                     | 类型    | 默认值              | 说明                                                                                             |
-|--------------------------|---------|---------------------|--------------------------------------------------------------------------------------------------|
-| `mode`                   | string  | 无，必填            | `parse` / `validate`                                                                             |
-| `version`                | string  | `""`                | 待解析或校验的版本号；`validate` 必须传具体 Tag。`parse` 下设置 `default_nightly: true` 时可为空 |
-| `commit`                 | string  | `${{ github.sha }}` | 仅 `parse`：只接受 40 位小写十六进制 SHA；非法值按空字符串输出                                   |
-| `default_nightly`        | boolean | `false`             | 仅 `parse`：`version` 为空或全是空白时按 `nightly` 处理                                          |
-| `nightly_base_version`   | string  | `""`                | nightly 基版本 `X.Y.Z`；设置后不再读取 Git Tag，并在补丁号上加一                                 |
-| `nightly_date`           | string  | `""`                | 覆盖 nightly 日期，格式 `YYYYMMDD`；未设置时取 `nightly.YYYYMMDD` 中的日期，再回退到当天         |
-| `nightly_fallback`       | string  | `zero`              | 找不到正式版 Tag 时的策略，见下文                                                                |
-| `fetch_tags`             | boolean | `true`              | 是否尽力执行 `git fetch --tags --quiet --force`；失败只告警，继续使用本地 Tag                    |
-| `allow_existing_nightly` | boolean | `false`             | 校验时是否允许同名 nightly Tag 已存在；对其他渠道无效                                            |
+| 参数                     | 类型    | 默认值              | 说明                                                                                                                            |
+|--------------------------|---------|---------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| `mode`                   | string  | 无，必填            | `parse` / `validate`                                                                                                            |
+| `version`                | string  | 自动生成            | 待解析或校验的版本号；为空或全是空白时按本地时区生成 `vYYYYMMDDHHmmss`（如 `v20260407144938`）；显式传 `nightly` 才推导 nightly |
+| `commit`                 | string  | `${{ github.sha }}` | 仅 `parse`：只接受 40 位小写十六进制 SHA；非法值按空字符串输出                                                                  |
+| `default_nightly`        | boolean | `false`             | 兼容保留项，已不再影响空版本；空版本始终生成时间戳版本号，推导 nightly 需显式设置 `version: nightly`                            |
+| `nightly_base_version`   | string  | `""`                | nightly 基版本 `X.Y.Z`；设置后不再读取 Git Tag，并在补丁号上加一                                                                |
+| `nightly_date`           | string  | `""`                | 覆盖 nightly 日期，格式 `YYYYMMDD`；未设置时取 `nightly.YYYYMMDD` 中的日期，再回退到当天                                        |
+| `nightly_fallback`       | string  | `zero`              | 找不到正式版 Tag 时的策略，见下文                                                                                               |
+| `fetch_tags`             | boolean | `true`              | 是否尽力执行 `git fetch --tags --quiet --force`；失败只告警，继续使用本地 Tag                                                   |
+| `allow_existing_nightly` | boolean | `false`             | 校验时是否允许同名 nightly Tag 已存在；对其他渠道无效                                                                           |
 
 ### nightly_fallback
 
@@ -83,7 +83,8 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
 
 ## 版本号规则
 
-- 删除输入中的所有空白字符。
+- 删除输入中的所有空白字符；删除后为空时按本地时区生成 `vYYYYMMDDHHmmss`，例如 `v20260407144938`。
+- `default_nightly` 已是兼容保留项，不再改变空版本行为；需要 nightly 必须显式设置 `version: nightly`。
 - 只允许字母、数字以及 `.`、`_`、`+`、`-`。
 - 输入不以 `v` 或 `V` 开头时补充小写 `v`；已有大写 `V` 会保留。
 - 根据末尾的 `-rc`、`-beta`、`-alpha`、`-nightly` 识别渠道，大小写不敏感。
@@ -92,6 +93,7 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
 
 | 输入                      | 输出 Tag                  | prerelease | channel   |
 |---------------------------|---------------------------|------------|-----------|
+| 空或全是空白              | `vYYYYMMDDHHmmss`         | `false`    | `stable`  |
 | `1.2.3`                   | `v1.2.3`                  | `false`    | `stable`  |
 | `V1.2.3-RC.1`             | `V1.2.3-RC.1`             | `true`     | `rc`      |
 | `v1.2.3-beta.2`           | `v1.2.3-beta.2`           | `true`     | `beta`    |
@@ -167,7 +169,33 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
     fetch_tags: true
 ```
 
-### 空版本默认 nightly
+### 空版本自动生成时间戳版本号
+
+`version` 未设置或传入空值时，`parse` 会按本地时区生成 `vYYYYMMDDHHmmss`；后续 `validate` 必须使用 `parse` 输出的 `tag`，不要在校验阶段继续留空。
+
+```yaml
+- name: 解析版本号
+  id: resolve
+  uses: dtapps/release-version-action@main
+  with:
+    mode: parse
+    version: ${{ inputs.version }}
+    fetch_tags: false
+
+- name: 校验版本号与 Tag
+  id: validate
+  uses: dtapps/release-version-action@main
+  with:
+    mode: validate
+    version: ${{ steps.resolve.outputs.tag }}
+    fetch_tags: true
+```
+
+例如本地时间为 `2026-04-07 14:49:38` 时，`steps.resolve.outputs.tag` 为 `v20260407144938`。
+
+### 显式 nightly
+
+需要推导 nightly 时，必须在 `parse` 阶段显式设置 `version: nightly`；空版本不会自动走 nightly。
 
 ```yaml
 - name: 解析 nightly
@@ -175,7 +203,7 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
   uses: dtapps/release-version-action@main
   with:
     mode: parse
-    default_nightly: true
+    version: nightly
     fetch_tags: true
     nightly_fallback: error
 
@@ -189,7 +217,7 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
     allow_existing_nightly: true
 ```
 
-`allow_existing_nightly: true` 仅允许校验通过。Action 本身不会删除或重建 Release / Tag，覆盖动作仍由后续步骤负责。
+`nightly_fallback: error` 表示没有严格正式版 Tag 时拒绝推导 nightly。`allow_existing_nightly: true` 仅允许校验通过。Action 本身不会删除或重建 Release / Tag，覆盖动作仍由后续步骤负责。
 
 ### 固定 nightly 基版本和日期
 
@@ -214,13 +242,14 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
 - 正式版按 major / minor / patch 数值比较，不使用字符串排序。
 - “最近正式版”只认严格的 `vX.Y.Z` / `VX.Y.Z` Tag，忽略预发布、四段版本及格式不完整的历史 Tag。
 - 预发布版本不与正式版比较新旧，例如已有 `v2.0.0` 时仍可发布 `v1.0.0-rc.1`。
+- 自动生成的时间戳版本按正式版处理；它不是严格的 `vX.Y.Z`，因此不与最近正式版做新旧比较。
 - 参数非法、Git 命令失败、Tag 重复或正式版版本过旧都会以非零退出码结束。
 
 ## 排障
 
-### 缺少必要环境变量 INPUT_VERSION
+### 空版本报“找不到任何正式版 tag，推不出 nightly 版本号”
 
-检查 `with.version` 是否传入。定时发布希望空版本按 nightly 处理时，设置 `default_nightly: true`。
+空版本现在始终生成 `vYYYYMMDDHHmmss`，不再因为 `default_nightly: true` 转成 nightly；该选项已是兼容保留项。出现该错误说明流水线显式传入了 `version: nightly`，或仍在使用旧版本。需要 nightly 时请显式设置 `version: nightly`，并配置 `nightly_base_version` 或调整 `nightly_fallback`。校验阶段应传 `parse` 输出的 tag，不要继续留空，否则会生成新的时间戳版本号。
 
 ### 解析 nightly 提示需要 Git 仓库或基版本
 

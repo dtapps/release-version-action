@@ -22,6 +22,11 @@ func localLocation() *time.Location {
 	return time.UTC
 }
 
+// formatTimestampVersion 按本地时区生成 vYYYYMMDDHHmmss 版本号。
+func formatTimestampVersion(now time.Time) string {
+	return "v" + now.In(localLocation()).Format("20060102150405")
+}
+
 // 打印当前时间和时区
 func printTimeInfo(w io.Writer) {
 	location := localLocation()

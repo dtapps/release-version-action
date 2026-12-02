@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,25 @@ func TestRunParse(t *testing.T) {
 	}
 }
 
+func TestRunParseGeneratesTimestampVersionWhenEmpty(t *testing.T) {
+	clearActionEnv(t)
+	outputPath := setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "parse")
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	output := readOutputFile(t, outputPath)
+	match := regexp.MustCompile(`(?m)^tag=(v[0-9]{14})$`).FindStringSubmatch(output)
+	if match == nil {
+		t.Fatalf("GITHUB_OUTPUT missing generated tag:\n%s", output)
+	}
+	wantVersion := "version=" + strings.TrimPrefix(match[1], "v") + "\n"
+	if !strings.Contains(output, wantVersion) {
+		t.Fatalf("GITHUB_OUTPUT missing %q:\n%s", wantVersion, output)
+	}
+}
+
 func TestRunPrintsTimeInfoBeforeSettingsValidation(t *testing.T) {
 	clearActionEnv(t)
 	var stdout, stderr bytes.Buffer
@@ -107,19 +127,20 @@ func TestRunParseNightlyWithExplicitBase(t *testing.T) {
 	}
 }
 
-func TestRunParseDefaultsEmptyVersionToNightly(t *testing.T) {
+func TestRunParseIgnoresDefaultNightlyWhenVersionEmpty(t *testing.T) {
 	clearActionEnv(t)
 	outputPath := setupOutputFile(t)
 	t.Setenv("INPUT_MODE", "parse")
 	t.Setenv("INPUT_DEFAULT_NIGHTLY", "true")
 	t.Setenv("INPUT_NIGHTLY_BASE_VERSION", "1.2.3")
 	t.Setenv("INPUT_NIGHTLY_DATE", "20261127")
+	t.Setenv("INPUT_NIGHTLY_FALLBACK", "error")
 	var stdout bytes.Buffer
 	if err := run(&stdout, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
-	if output := readOutputFile(t, outputPath); !strings.Contains(output, "tag=v1.2.4-nightly.20261127\n") {
-		t.Fatalf("GITHUB_OUTPUT = %s", output)
+	if output := readOutputFile(t, outputPath); !regexp.MustCompile(`(?m)^tag=v[0-9]{14}$`).MatchString(output) {
+		t.Fatalf("GITHUB_OUTPUT missing generated timestamp tag:\n%s", output)
 	}
 }
 
@@ -189,7 +210,7 @@ func TestReadSettingsAggregatesErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("readSettings() should fail")
 	}
-	for _, want := range []string{"INPUT_MODE", "INPUT_VERSION", "INPUT_NIGHTLY_FALLBACK", "INPUT_FETCH_TAGS"} {
+	for _, want := range []string{"INPUT_MODE", "INPUT_NIGHTLY_FALLBACK", "INPUT_FETCH_TAGS"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}

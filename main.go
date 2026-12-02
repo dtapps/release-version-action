@@ -8,13 +8,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type settings struct {
 	mode                 string
 	version              string
 	commit               string
-	defaultNightly       bool
 	nightlyBaseVersion   string
 	nightlyDate          string
 	nightlyFallback      string
@@ -129,21 +129,12 @@ func readSettings() (settings, error) {
 		nightlyDate:        os.Getenv("INPUT_NIGHTLY_DATE"),
 		nightlyFallback:    getEnv("INPUT_NIGHTLY_FALLBACK", "zero"),
 	}
-	defaultNightly, err := parseBoolEnv("INPUT_DEFAULT_NIGHTLY", false)
-	if err != nil {
-		return settings{}, err
-	}
-	cfg.defaultNightly = defaultNightly
-
 	var errs []string
 	if cfg.mode != modeParse && cfg.mode != modeValidate {
 		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", cfg.mode))
 	}
-	if cfg.mode == modeParse && normalizeVersionInput(cfg.version) == "" && cfg.defaultNightly {
-		cfg.version = "nightly"
-	}
 	if normalizeVersionInput(cfg.version) == "" {
-		errs = append(errs, "缺少必要环境变量 INPUT_VERSION")
+		cfg.version = formatTimestampVersion(time.Now())
 	}
 	switch cfg.nightlyFallback {
 	case "zero", "prerelease", "prerelease_bump", "prerelease_or_zero", "error":

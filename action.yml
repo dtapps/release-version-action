@@ -1,5 +1,5 @@
 name: 'Release Version Resolver'
-description: '解析正式版与预发布版本号，推导 nightly 版本，并校验版本号与 Git Tag。'
+description: '解析正式版与预发布版本号，空版本自动生成时间戳，推导 nightly 版本，并校验版本号与 Git Tag。'
 author: 'dtapps'
 branding:
   icon: 'tag'
@@ -11,7 +11,7 @@ inputs:
     required: true
     default: 'parse'
   version:
-    description: '待解析或校验的版本号；default_nightly=true 时可为空'
+    description: '待解析或校验的版本号；为空时按本地时区生成 vYYYYMMDDHHmmss（如 v20260407144938）；推导 nightly 请显式传 nightly'
     required: false
     default: ''
   commit:
@@ -19,7 +19,7 @@ inputs:
     required: false
     default: ${{ github.sha }}
   default_nightly:
-    description: '仅 parse：version 为空时按 nightly 处理'
+    description: '兼容保留项：已不再影响空版本；空版本始终生成时间戳版本号，推导 nightly 请显式设置 version: nightly'
     required: false
     default: 'false'
   nightly_base_version:

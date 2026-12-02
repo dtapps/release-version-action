@@ -48,7 +48,7 @@ var (
 func resolveVersion(input string, opts ResolveOptions, tags tagReader) (Version, error) {
 	input = normalizeVersionInput(input)
 	if input == "" {
-		return Version{}, fmt.Errorf("版本号不能为空。示例: v1.2.3 / v1.2.3-rc.1 / v1.2.3-beta.1 / v1.2.3-alpha.1 / nightly")
+		input = formatTimestampVersion(time.Now())
 	}
 
 	if isNightlyKeyword(input) {

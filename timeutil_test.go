@@ -24,6 +24,14 @@ func TestLocalLocationUsesTimezoneOrFallsBackToUTC(t *testing.T) {
 	}
 }
 
+func TestFormatTimestampVersionUsesLocation(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	now := time.Date(2026, 4, 7, 6, 49, 38, 0, time.UTC)
+	if got := formatTimestampVersion(now); got != "v20260407144938" {
+		t.Fatalf("formatTimestampVersion() = %q, want v20260407144938", got)
+	}
+}
+
 func TestDisplayTimeUsesLocalTimezone(t *testing.T) {
 	location, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {

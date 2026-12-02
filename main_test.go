@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -74,6 +75,25 @@ func TestRunParse(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "set-output") {
 		t.Fatalf("stdout contains deprecated command: %s", stdout.String())
+	}
+}
+
+func TestRunParseGeneratesTimestampVersionWhenEmpty(t *testing.T) {
+	clearActionEnv(t)
+	outputPath := setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "parse")
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	output := readOutputFile(t, outputPath)
+	match := regexp.MustCompile(`(?m)^tag=(v[0-9]{14})$`).FindStringSubmatch(output)
+	if match == nil {
+		t.Fatalf("GITHUB_OUTPUT missing generated tag:\n%s", output)
+	}
+	wantVersion := "version=" + strings.TrimPrefix(match[1], "v") + "\n"
+	if !strings.Contains(output, wantVersion) {
+		t.Fatalf("GITHUB_OUTPUT missing %q:\n%s", wantVersion, output)
 	}
 }
 
@@ -189,7 +209,7 @@ func TestReadSettingsAggregatesErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("readSettings() should fail")
 	}
-	for _, want := range []string{"INPUT_MODE", "INPUT_VERSION", "INPUT_NIGHTLY_FALLBACK", "INPUT_FETCH_TAGS"} {
+	for _, want := range []string{"INPUT_MODE", "INPUT_NIGHTLY_FALLBACK", "INPUT_FETCH_TAGS"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}

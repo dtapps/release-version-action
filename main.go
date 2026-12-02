@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type settings struct {
@@ -139,11 +140,12 @@ func readSettings() (settings, error) {
 	if cfg.mode != modeParse && cfg.mode != modeValidate {
 		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", cfg.mode))
 	}
-	if cfg.mode == modeParse && normalizeVersionInput(cfg.version) == "" && cfg.defaultNightly {
-		cfg.version = "nightly"
-	}
 	if normalizeVersionInput(cfg.version) == "" {
-		errs = append(errs, "缺少必要环境变量 INPUT_VERSION")
+		if cfg.mode == modeParse && cfg.defaultNightly {
+			cfg.version = "nightly"
+		} else {
+			cfg.version = formatTimestampVersion(time.Now())
+		}
 	}
 	switch cfg.nightlyFallback {
 	case "zero", "prerelease", "prerelease_bump", "prerelease_or_zero", "error":

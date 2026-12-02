@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -50,8 +51,23 @@ func TestResolveVersion(t *testing.T) {
 	}
 }
 
+func TestResolveVersionGeneratesTimestampWhenEmpty(t *testing.T) {
+	for _, input := range []string{"", " \n\t"} {
+		got, err := resolveVersion(input, ResolveOptions{}, nil)
+		if err != nil {
+			t.Fatalf("resolveVersion(%q) error = %v", input, err)
+		}
+		if !regexp.MustCompile(`^v[0-9]{14}$`).MatchString(got.Tag) {
+			t.Fatalf("resolveVersion(%q) tag = %q, want vYYYYMMDDHHmmss", input, got.Tag)
+		}
+		if got.Bare != got.Tag[1:] || got.Prerelease || got.Channel != "stable" {
+			t.Fatalf("resolveVersion(%q) metadata = %+v", input, got)
+		}
+	}
+}
+
 func TestResolveVersionRejectsInvalidInput(t *testing.T) {
-	for _, input := range []string{"", " \n\t", `v1.2.3"x`, "v1.2.3;rm", "v1.2/3", "v1.2.3@1"} {
+	for _, input := range []string{`v1.2.3"x`, "v1.2.3;rm", "v1.2/3", "v1.2.3@1"} {
 		if _, err := resolveVersion(input, ResolveOptions{}, nil); err == nil {
 			t.Errorf("resolveVersion(%q) should fail", input)
 		}

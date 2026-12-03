@@ -15,6 +15,7 @@ type settings struct {
 	mode                 string
 	version              string
 	commit               string
+	defaultNightly       bool
 	nightlyBaseVersion   string
 	nightlyDate          string
 	nightlyFallback      string
@@ -133,8 +134,17 @@ func readSettings() (settings, error) {
 	if cfg.mode != modeParse && cfg.mode != modeValidate {
 		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", cfg.mode))
 	}
+	defaultNightly, err := parseBoolEnv("INPUT_DEFAULT_NIGHTLY", false)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	cfg.defaultNightly = defaultNightly
 	if normalizeVersionInput(cfg.version) == "" {
-		cfg.version = formatTimestampVersion(time.Now())
+		if cfg.defaultNightly {
+			cfg.version = "nightly"
+		} else {
+			cfg.version = formatTimestampVersion(time.Now())
+		}
 	}
 	switch cfg.nightlyFallback {
 	case "zero", "prerelease", "prerelease_bump", "prerelease_or_zero", "error":

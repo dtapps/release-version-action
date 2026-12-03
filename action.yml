@@ -11,7 +11,8 @@ inputs:
     required: true
     default: 'parse'
   version:
-    description: '待解析或校验的版本号；为空时按本地时区生成 vYYYYMMDDHHmmss（如 v20260407144938）；推导 nightly 请显式传 nightly'
+    description: '待解析或校验的版本号；为空或全是空白时：default_nightly: false（默认）按本地时区生成 vYYYYMMDDHHmmss（如 v20260407144938）；default_nightly:
+      true 推导 nightly（等价于显式传 nightly）'
     required: false
     default: ''
   commit:
@@ -19,7 +20,7 @@ inputs:
     required: false
     default: ${{ github.sha }}
   default_nightly:
-    description: '兼容保留项：已不再影响空版本；空版本始终生成时间戳版本号，推导 nightly 请显式设置 version: nightly'
+    description: '仅影响空版本：为 true 时空版本等价于显式设置 version: nightly；版本号非空时原样解析，不受该开关影响'
     required: false
     default: 'false'
   nightly_base_version:

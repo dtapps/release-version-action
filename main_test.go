@@ -127,7 +127,7 @@ func TestRunParseNightlyWithExplicitBase(t *testing.T) {
 	}
 }
 
-func TestRunParseIgnoresDefaultNightlyWhenVersionEmpty(t *testing.T) {
+func TestRunParseUsesDefaultNightlyWhenVersionEmpty(t *testing.T) {
 	clearActionEnv(t)
 	outputPath := setupOutputFile(t)
 	t.Setenv("INPUT_MODE", "parse")
@@ -139,8 +139,8 @@ func TestRunParseIgnoresDefaultNightlyWhenVersionEmpty(t *testing.T) {
 	if err := run(&stdout, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
-	if output := readOutputFile(t, outputPath); !regexp.MustCompile(`(?m)^tag=v[0-9]{14}$`).MatchString(output) {
-		t.Fatalf("GITHUB_OUTPUT missing generated timestamp tag:\n%s", output)
+	if output := readOutputFile(t, outputPath); !strings.Contains(output, "tag=v1.2.4-nightly.20261127\n") {
+		t.Fatalf("GITHUB_OUTPUT missing derived nightly tag:\n%s", output)
 	}
 }
 
@@ -196,7 +196,7 @@ func TestReadSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readSettings() error = %v", err)
 	}
-	if cfg.nightlyFallback != "zero" || !cfg.fetchTags || cfg.allowExistingNightly {
+	if cfg.nightlyFallback != "zero" || !cfg.fetchTags || cfg.allowExistingNightly || cfg.defaultNightly {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 }

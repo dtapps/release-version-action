@@ -78,6 +78,38 @@ func TestRunParse(t *testing.T) {
 	}
 }
 
+func TestPrintSettings(t *testing.T) {
+	cfg := settings{
+		mode:                 modeParse,
+		version:              "v1.2.3",
+		commit:               "0123456789abcdef0123456789abcdef01234567",
+		defaultNightly:       true,
+		nightlyBaseVersion:   "1.2.3",
+		nightlyDate:          "20261127",
+		nightlyFallback:      "error",
+		fetchTags:            true,
+		allowExistingNightly: true,
+	}
+	var output bytes.Buffer
+	printSettings(&output, cfg)
+	for _, want := range []string{
+		"输入参数:",
+		"mode=parse",
+		"version=v1.2.3",
+		"commit=0123456789abcdef0123456789abcdef01234567",
+		"default_nightly=true",
+		"nightly_base_version=1.2.3",
+		"nightly_date=20261127",
+		"nightly_fallback=error",
+		"fetch_tags=true",
+		"allow_existing_nightly=true",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("printSettings() missing %q: %s", want, output.String())
+		}
+	}
+}
+
 func TestRunParseGeneratesTimestampVersionWhenEmpty(t *testing.T) {
 	clearActionEnv(t)
 	outputPath := setupOutputFile(t)

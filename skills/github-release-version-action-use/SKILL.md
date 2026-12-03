@@ -109,6 +109,8 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
 
 通过 `${{ steps.<step-id>.outputs.<output-name> }}` 读取。
 
+执行前会把解析后的输入参数打印到标准错误输出（`mode`、`version`、`commit`、`default_nightly` 等），便于核对 `with` 注入的配置；标准输出只用于解析或校验结果。
+
 ### parse
 
 | 输出           | 说明                                                          |

@@ -39,6 +39,7 @@ func run(stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	printSettings(stderr, cfg)
 
 	switch cfg.mode {
 	case modeParse:
@@ -167,6 +168,20 @@ func readSettings() (settings, error) {
 		return settings{}, fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
 	}
 	return cfg, nil
+}
+
+// printSettings 在开始执行前打印解析后的输入参数，便于排查流水线配置。
+func printSettings(w io.Writer, cfg settings) {
+	_, _ = fmt.Fprintln(w, "输入参数:")
+	_, _ = fmt.Fprintf(w, "  mode=%s（运行模式）\n", cfg.mode)
+	_, _ = fmt.Fprintf(w, "  version=%s（版本号）\n", cfg.version)
+	_, _ = fmt.Fprintf(w, "  commit=%s（指定提交）\n", cfg.commit)
+	_, _ = fmt.Fprintf(w, "  default_nightly=%t（空版本是否推导 nightly）\n", cfg.defaultNightly)
+	_, _ = fmt.Fprintf(w, "  nightly_base_version=%s（nightly 基版本）\n", cfg.nightlyBaseVersion)
+	_, _ = fmt.Fprintf(w, "  nightly_date=%s（nightly 日期）\n", cfg.nightlyDate)
+	_, _ = fmt.Fprintf(w, "  nightly_fallback=%s（缺少正式版 Tag 时的回退策略）\n", cfg.nightlyFallback)
+	_, _ = fmt.Fprintf(w, "  fetch_tags=%t（是否拉取 Tag）\n", cfg.fetchTags)
+	_, _ = fmt.Fprintf(w, "  allow_existing_nightly=%t（是否允许同名 nightly Tag 已存在）\n", cfg.allowExistingNightly)
 }
 
 func normalizeCommit(commit string) string {

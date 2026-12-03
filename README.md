@@ -103,6 +103,8 @@ GitHub Actions 会将 `with` 参数转换为容器内的 `INPUT_*` 环境变量�
 
 通过 `${{ steps.<step-id>.outputs.<output-name> }}` 读取。
 
+所有模式都会在开始执行前把解析后的输入参数打印到标准错误输出（`mode`、`version`、`commit`、`default_nightly` 等），便于核对 `with` 是否生效；标准输出只用于解析或校验结果。
+
 ### parse
 
 | 输出           | 说明                                                          |

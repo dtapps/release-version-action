@@ -43,6 +43,12 @@ func TestDisplayTimeUsesLocalTimezone(t *testing.T) {
 	if got := displayTime("2024-01-01", location); got != "2024-01-01" {
 		t.Fatalf("displayTime() = %q, want 2024-01-01", got)
 	}
+	if got := displayTime("not-a-valid-time", location); got != "not-a-vali" {
+		t.Fatalf("displayTime() = %q, want first 10 chars", got)
+	}
+	if got := displayTime("bad", location); got != "bad" {
+		t.Fatalf("displayTime() = %q, want original value", got)
+	}
 }
 
 func TestPrintTimeInfo(t *testing.T) {

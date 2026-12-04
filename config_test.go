@@ -184,6 +184,75 @@ func TestReadSettingsConfigFileMissingKeepsDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFileReadError(t *testing.T) {
+	// 传入目录路径让 os.ReadFile 返回 EISDIR，不依赖文件权限，root 环境下也能稳定触发读取失败。
+	_, _, _, err := loadConfigFile(t.TempDir(), modeParse)
+	if err == nil || !strings.Contains(err.Error(), "读取配置文件") {
+		t.Fatalf("loadConfigFile() error = %v, want read failure", err)
+	}
+}
+
+func TestResolveSettingsInvalidModeSkipsSection(t *testing.T) {
+	path := writeConfigFile(t, "version: v1.2.3\n")
+	resolved, loaded, errs := resolveSettings("bad", path)
+	if len(errs) != 0 || !loaded {
+		t.Fatalf("resolveSettings() = errs %v, loaded %t", errs, loaded)
+	}
+	if resolved["version"] != "v1.2.3" {
+		t.Fatalf("resolved = %v", resolved)
+	}
+}
+
+func TestResolveSettingsPropagatesConfigError(t *testing.T) {
+	path := writeConfigFile(t, "unknown_key: oops\n")
+	_, _, errs := resolveSettings(modeParse, path)
+	if len(errs) == 0 || !strings.Contains(strings.Join(errs, "\n"), "解析失败") {
+		t.Fatalf("resolveSettings() errs = %v", errs)
+	}
+}
+
+func TestResolveSettingsAppliesAllFileKeys(t *testing.T) {
+	path := writeConfigFile(t, `version: v9.9.9
+commit: "0123456789abcdef0123456789abcdef01234567"
+nightly_base_version: 1.2.9
+nightly_date: "20261127"
+fetch_tags: false
+
+parse:
+  default_nightly: true
+
+validate:
+  allow_existing_nightly: true
+`)
+	resolved, loaded, errs := resolveSettings(modeParse, path)
+	if len(errs) != 0 || !loaded {
+		t.Fatalf("resolveSettings(parse) = errs %v, loaded %t", errs, loaded)
+	}
+	for key, want := range map[string]string{
+		"version":              "v9.9.9",
+		"commit":               "0123456789abcdef0123456789abcdef01234567",
+		"nightly_base_version": "1.2.9",
+		"nightly_date":         "20261127",
+		"fetch_tags":           "false",
+		"default_nightly":      "true",
+	} {
+		if resolved[key] != want {
+			t.Errorf("parse resolved[%s] = %q, want %q", key, resolved[key], want)
+		}
+	}
+
+	resolved, _, errs = resolveSettings(modeValidate, path)
+	if len(errs) != 0 {
+		t.Fatalf("resolveSettings(validate) errs = %v", errs)
+	}
+	if resolved["allow_existing_nightly"] != "true" {
+		t.Fatalf("validate allow_existing_nightly = %q", resolved["allow_existing_nightly"])
+	}
+	if resolved["default_nightly"] != "false" {
+		t.Fatalf("validate default_nightly = %q, want global default", resolved["default_nightly"])
+	}
+}
+
 func TestReadSettingsDefaultsToConfigPath(t *testing.T) {
 	clearActionEnv(t)
 	setupOutputFile(t)

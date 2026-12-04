@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math/big"
 	"regexp"
 	"strings"
 	"testing"
@@ -221,5 +222,31 @@ func TestResolveNightlyNeedsRepositoryOrExplicitBase(t *testing.T) {
 	_, err := resolveVersion("nightly", ResolveOptions{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "INPUT_NIGHTLY_BASE_VERSION") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestResolveNightlyPrereleaseBumpFallsBackToZeroWithoutPrerelease(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	got, err := resolveVersion("nightly", ResolveOptions{NightlyDate: "20261127", NightlyFallback: "prerelease_bump"}, fakeTagReader{tags: []string{}})
+	if err != nil {
+		t.Fatalf("resolveVersion() error = %v", err)
+	}
+	if got.Tag != "v0.0.1-nightly.20261127" || got.NightlyBase != "0.0.1" {
+		t.Fatalf("resolveVersion() = tag=%q base=%q", got.Tag, got.NightlyBase)
+	}
+}
+
+func TestIncrementPatchErrors(t *testing.T) {
+	if _, err := incrementPatch("1.2"); err == nil || !strings.Contains(err.Error(), "不是 X.Y.Z") {
+		t.Fatalf("incrementPatch(1.2) error = %v", err)
+	}
+	if _, err := incrementPatch("1.2.x"); err == nil || !strings.Contains(err.Error(), "补丁号不是数字") {
+		t.Fatalf("incrementPatch(1.2.x) error = %v", err)
+	}
+}
+
+func TestParseVersionCoreRejectsInvalidTag(t *testing.T) {
+	if got, ok := parseVersionCore("not-a-version"); ok || got != ([3]*big.Int{}) {
+		t.Fatalf("parseVersionCore() = (%v, %t)", got, ok)
 	}
 }

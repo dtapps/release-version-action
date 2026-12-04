@@ -90,6 +90,8 @@ func TestPrintSettings(t *testing.T) {
 		nightlyFallback:      "error",
 		fetchTags:            true,
 		allowExistingNightly: true,
+		configFile:           ".github/release-version.yml",
+		configLoaded:         true,
 	}
 	var output bytes.Buffer
 	printSettings(&output, cfg)
@@ -104,6 +106,7 @@ func TestPrintSettings(t *testing.T) {
 		"nightly_fallback=error",
 		"fetch_tags=true",
 		"allow_existing_nightly=true",
+		"config_file=.github/release-version.yml（配置文件，已加载）",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("printSettings() missing %q: %s", want, output.String())

@@ -43,6 +43,10 @@ inputs:
     description: '校验时是否允许同名 nightly Tag 已存在'
     required: false
     default: 'false'
+  config_file:
+    description: '配置文件路径；文件不存在时按默认值继续，存在但内容非法时失败'
+    required: false
+    default: '.github/release-version.yml'
 
 outputs:
   tag:

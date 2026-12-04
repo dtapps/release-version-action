@@ -1,0 +1,199 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeConfigFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "release-version.yml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write config file: %v", err)
+	}
+	return path
+}
+
+func TestLoadConfigFile(t *testing.T) {
+	path := writeConfigFile(t, `# 注释行
+version: v1.2.3
+commit: "0123456789abcdef0123456789abcdef01234567"
+default_nightly: true
+nightly_fallback: error # 行内注释
+fetch_tags: false
+
+parse:
+  fetch_tags: false
+  nightly_base_version: 1.2.9
+
+validate:
+  allow_existing_nightly: true
+`)
+	config, section, ok, err := loadConfigFile(path, modeParse)
+	if err != nil {
+		t.Fatalf("loadConfigFile() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("config file should be loaded")
+	}
+	if config.Version != "v1.2.3" || config.Commit != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("config = %+v", config)
+	}
+	if config.DefaultNightly == nil || !*config.DefaultNightly {
+		t.Fatalf("default_nightly = %v", config.DefaultNightly)
+	}
+	if config.NightlyFallback != "error" {
+		t.Fatalf("nightly_fallback = %q", config.NightlyFallback)
+	}
+	if config.FetchTags == nil || *config.FetchTags {
+		t.Fatalf("fetch_tags = %v", config.FetchTags)
+	}
+	if section == nil || section.FetchTags == nil || *section.FetchTags || section.NightlyBaseVersion != "1.2.9" {
+		t.Fatalf("parse section = %+v", section)
+	}
+	if config.Parse == nil || config.Parse.NightlyBaseVersion != "1.2.9" {
+		t.Fatalf("parse section on config = %+v", config.Parse)
+	}
+	_, validateSection, _, err := loadConfigFile(path, modeValidate)
+	if err != nil {
+		t.Fatalf("loadConfigFile(validate) error = %v", err)
+	}
+	if validateSection == nil || validateSection.AllowExistingNightly == nil || !*validateSection.AllowExistingNightly {
+		t.Fatalf("validate section = %+v", validateSection)
+	}
+}
+
+func TestLoadConfigFileErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{"unknown key", "foo: bar", "解析失败"},
+		{"mode key", "mode: parse", "field mode"},
+		{"workspace key", "workspace: /tmp", "解析失败"},
+		{"bad line", "version\n", "解析失败"},
+		{"nested section", "parse:\n  parse:\n    fetch_tags: true", "解析失败"},
+		{"bad bool", "fetch_tags: maybe", "解析失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfigFile(t, tc.data)
+			_, _, _, err := loadConfigFile(path, modeParse)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("loadConfigFile() error = %v, want contains %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigFileMissing(t *testing.T) {
+	config, section, ok, err := loadConfigFile(filepath.Join(t.TempDir(), "absent.yml"), modeParse)
+	if err != nil || ok || config != (fileConfig{}) || section != nil {
+		t.Fatalf("loadConfigFile() = (%+v, %v, %v, %v)", config, section, ok, err)
+	}
+}
+
+func TestLoadConfigFileEmpty(t *testing.T) {
+	config, section, ok, err := loadConfigFile(writeConfigFile(t, "# 只有注释\n"), modeParse)
+	if err != nil || !ok || config != (fileConfig{}) || section != nil {
+		t.Fatalf("loadConfigFile() = (%+v, %v, %v, %v)", config, section, ok, err)
+	}
+}
+
+func TestResolveSettingsPrecedence(t *testing.T) {
+	clearActionEnv(t)
+	t.Setenv("INPUT_MODE", "parse")
+	configPath := writeConfigFile(t, `fetch_tags: false
+version: v9.9.9
+
+parse:
+  version: v1.2.4
+  nightly_fallback: error
+`)
+	t.Setenv("INPUT_CONFIG_FILE", configPath)
+
+	resolved, loaded, errs := resolveSettings(modeParse, configPath)
+	if len(errs) != 0 {
+		t.Fatalf("resolveSettings() errs = %v", errs)
+	}
+	if !loaded {
+		t.Fatal("config file should be loaded")
+	}
+	// mode 分段覆盖全局段
+	if resolved["version"] != "v1.2.4" {
+		t.Fatalf("mode section should override global, version = %q", resolved["version"])
+	}
+	if resolved["nightly_fallback"] != "error" {
+		t.Fatalf("mode section value = %q", resolved["nightly_fallback"])
+	}
+	// 全局段覆盖默认值
+	if resolved["fetch_tags"] != "false" {
+		t.Fatalf("global should override defaults, fetch_tags = %q", resolved["fetch_tags"])
+	}
+
+	// 环境变量（with 参数）覆盖配置文件
+	t.Setenv("INPUT_VERSION", "v8.8.8")
+	t.Setenv("INPUT_FETCH_TAGS", "true")
+	resolved, _, errs = resolveSettings(modeParse, configPath)
+	if len(errs) != 0 {
+		t.Fatalf("resolveSettings() errs = %v", errs)
+	}
+	if resolved["version"] != "v8.8.8" || resolved["fetch_tags"] != "true" {
+		t.Fatalf("env should override config file, resolved = %v", resolved)
+	}
+}
+
+func TestReadSettingsAppliesConfigFile(t *testing.T) {
+	clearActionEnv(t)
+	setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "parse")
+	configPath := writeConfigFile(t, `fetch_tags: false
+
+parse:
+  version: v1.2.4
+`)
+	t.Setenv("INPUT_CONFIG_FILE", configPath)
+	cfg, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings() error = %v", err)
+	}
+	if cfg.version != "v1.2.4" || cfg.fetchTags {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	if cfg.configFile != configPath || !cfg.configLoaded {
+		t.Fatalf("cfg.configFile = %q, configLoaded = %t", cfg.configFile, cfg.configLoaded)
+	}
+}
+
+func TestReadSettingsConfigFileMissingKeepsDefaults(t *testing.T) {
+	clearActionEnv(t)
+	setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "parse")
+	t.Setenv("INPUT_CONFIG_FILE", "/nonexistent/release-version.yml")
+	cfg, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings() error = %v", err)
+	}
+	if !cfg.fetchTags || cfg.defaultNightly || cfg.configLoaded {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	if cfg.configFile != "/nonexistent/release-version.yml" {
+		t.Fatalf("cfg.configFile = %q", cfg.configFile)
+	}
+}
+
+func TestReadSettingsDefaultsToConfigPath(t *testing.T) {
+	clearActionEnv(t)
+	setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "validate")
+	t.Setenv("INPUT_VERSION", "v1.2.3")
+	cfg, err := readSettings()
+	if err != nil {
+		t.Fatalf("readSettings() error = %v", err)
+	}
+	if cfg.configFile != defaultConfigPath {
+		t.Fatalf("cfg.configFile = %q", cfg.configFile)
+	}
+}

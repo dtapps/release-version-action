@@ -1,0 +1,17 @@
+# release-version-action 配置文件示例：定时 nightly 发布
+#
+# 空版本按 default_nightly 推导 nightly，等价于显式传 version: nightly；
+# validate 段允许同日重跑覆盖同名 nightly Tag。
+#
+# 优先级（从高到低）：with 参数 > mode 分段 > 全局段 > 内置默认值
+
+default_nightly: true
+nightly_fallback: error # 找不到严格正式版 Tag 时直接失败，避免生成错误的 nightly 版本号
+fetch_tags: true
+
+parse:
+  fetch_tags: true
+
+validate:
+  fetch_tags: true
+  allow_existing_nightly: true

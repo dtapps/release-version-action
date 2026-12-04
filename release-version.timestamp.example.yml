@@ -1,0 +1,15 @@
+# release-version-action 配置文件示例：空版本生成时间戳版本号
+#
+# 空版本按本地时区生成 vYYYYMMDDHHmmss（默认行为，default_nightly 显式设为 false）；
+# 时间戳版本按正式版处理，validate 阶段使用 parse 输出的具体 Tag。
+#
+# 优先级（从高到低）：with 参数 > mode 分段 > 全局段 > 内置默认值
+
+default_nightly: false
+fetch_tags: false # 时间戳版本不依赖 Git Tag，离线使用可关闭拉取
+
+parse:
+  fetch_tags: false
+
+validate:
+  fetch_tags: true

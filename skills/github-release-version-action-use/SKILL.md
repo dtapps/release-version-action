@@ -32,6 +32,7 @@ description: "帮助用户在 GitHub Actions 中配置 dtapps/release-version-ac
 ## 配置前确认
 
 - 确认目标仓库、版本号来源和发布渠道。
+- 可选配置文件 `.github/release-version.yml`（默认路径，可用 `config_file` 覆盖）：全局参数放顶层，`parse:` / `validate:` 分段按模式细分；优先级为 with 参数 > mode 分段 > 全局段 > 默认值。
 - `version` 为空或全是空白时：默认（`default_nightly: false`）按本地时区生成 `vYYYYMMDDHHmmss`；设置 `default_nightly: true` 则推导 nightly（等价于显式传 `version: nightly`）。
 - 自动推导 nightly 前，确认使用最近正式版 Tag，还是显式指定 `nightly_base_version`。
 - 没有正式版 Tag 时，确认 `nightly_fallback` 策略；不确定基准时使用 `error`。
@@ -57,17 +58,38 @@ permissions:
 
 GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值使用 `true` / `false`。
 
-| 参数                     | 类型    | 默认值              | 说明                                                                                                                                                                                             |
-|--------------------------|---------|---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `mode`                   | string  | 无，必填            | `parse` / `validate`                                                                                                                                                                             |
-| `version`                | string  | 自动生成            | 待解析或校验的版本号；为空或全是空白时：`default_nightly: false`（默认）按本地时区生成 `vYYYYMMDDHHmmss`（如 `v20260407144938`）；`default_nightly: true` 推导 nightly（等价于显式传 `nightly`） |
-| `commit`                 | string  | `${{ github.sha }}` | 仅 `parse`：只接受 40 位小写十六进制 SHA；非法值按空字符串输出                                                                                                                                   |
-| `default_nightly`        | boolean | `false`             | 仅影响空版本：为 `true` 时空版本等价于显式设置 `version: nightly`；版本号非空时原样解析，不受该开关影响                                                                                          |
-| `nightly_base_version`   | string  | `""`                | nightly 基版本 `X.Y.Z`；设置后不再读取 Git Tag，并在补丁号上加一                                                                                                                                 |
-| `nightly_date`           | string  | `""`                | 覆盖 nightly 日期，格式 `YYYYMMDD`；未设置时取 `nightly.YYYYMMDD` 中的日期，再回退到当天                                                                                                         |
-| `nightly_fallback`       | string  | `zero`              | 找不到正式版 Tag 时的策略，见下文                                                                                                                                                                |
-| `fetch_tags`             | boolean | `true`              | 是否尽力执行 `git fetch --tags --quiet --force`；失败只告警，继续使用本地 Tag                                                                                                                    |
-| `allow_existing_nightly` | boolean | `false`             | 校验时是否允许同名 nightly Tag 已存在；对其他渠道无效                                                                                                                                            |
+| 参数                     | 类型    | 默认值                        | 说明                                                                                                                                                                                             |
+|--------------------------|---------|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `mode`                   | string  | 无，必填                      | `parse` / `validate`                                                                                                                                                                             |
+| `version`                | string  | 自动生成                      | 待解析或校验的版本号；为空或全是空白时：`default_nightly: false`（默认）按本地时区生成 `vYYYYMMDDHHmmss`（如 `v20260407144938`）；`default_nightly: true` 推导 nightly（等价于显式传 `nightly`） |
+| `commit`                 | string  | `${{ github.sha }}`           | 仅 `parse`：只接受 40 位小写十六进制 SHA；非法值按空字符串输出                                                                                                                                   |
+| `default_nightly`        | boolean | `false`                       | 仅影响空版本：为 `true` 时空版本等价于显式设置 `version: nightly`；版本号非空时原样解析，不受该开关影响                                                                                          |
+| `nightly_base_version`   | string  | `""`                          | nightly 基版本 `X.Y.Z`；设置后不再读取 Git Tag，并在补丁号上加一                                                                                                                                 |
+| `nightly_date`           | string  | `""`                          | 覆盖 nightly 日期，格式 `YYYYMMDD`；未设置时取 `nightly.YYYYMMDD` 中的日期，再回退到当天                                                                                                         |
+| `nightly_fallback`       | string  | `zero`                        | 找不到正式版 Tag 时的策略，见下文                                                                                                                                                                |
+| `fetch_tags`             | boolean | `true`                        | 是否尽力执行 `git fetch --tags --quiet --force`；失败只告警，继续使用本地 Tag                                                                                                                    |
+| `allow_existing_nightly` | boolean | `false`                       | 校验时是否允许同名 nightly Tag 已存在；对其他渠道无效                                                                                                                                            |
+| `config_file`            | string  | `.github/release-version.yml` | 配置文件路径；文件不存在时按默认值继续，存在但内容非法时失败                                                                                                                                     |
+
+### 配置文件
+
+通过 `config_file` 指定配置文件路径，默认 `.github/release-version.yml`。文件不存在时跳过，按默认值继续；存在但内容非法（未知键、无法解析的行）时直接失败。配置内容分两层：顶层为全局参数，`parse:` / `validate:` 分段只对对应模式生效，键名与全局一致。
+
+优先级（从高到低，逐级覆盖）：with 参数 > 配置文件 `mode` 分段 > 配置文件全局段 > 内置默认值。
+
+支持的键与 `with` 参数一致：`version`、`commit`、`default_nightly`、`nightly_base_version`、`nightly_date`、`nightly_fallback`、`fetch_tags`、`allow_existing_nightly`；`mode` 不能在配置文件中设置，Git 仓库路径由 `actions/checkout` 检出位置决定，不支持 `workspace` 键。Action 仓库根目录提供了三个示例：`release-version.example.yml`（全量参数）、`release-version.nightly.example.yml`（定时 nightly）、`release-version.timestamp.example.yml`（空版本时间戳）。
+
+```yaml
+# .github/release-version.yml
+default_nightly: true
+fetch_tags: true
+
+parse:
+  fetch_tags: true
+
+validate:
+  allow_existing_nightly: true
+```
 
 ### nightly_fallback
 
@@ -109,7 +131,7 @@ GitHub Actions 会将 `with` 参数注入为 `INPUT_*` 环境变量。布尔值�
 
 通过 `${{ steps.<step-id>.outputs.<output-name> }}` 读取。
 
-执行前会把解析后的输入参数打印到标准错误输出（`mode`、`version`、`commit`、`default_nightly` 等），便于核对 `with` 注入的配置；标准输出只用于解析或校验结果。
+执行前会把解析后的输入参数打印到标准错误输出（含 `config_file` 及其加载状态），便于核对 `with` 注入的配置；标准输出只用于解析或校验结果。空版本会显示为解析后的默认值（时间戳或 `nightly`）。
 
 ### parse
 

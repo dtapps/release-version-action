@@ -1,0 +1,30 @@
+# release-version-action 配置文件示例：全量参数参考
+#
+# 默认路径为 .github/release-version.yml，可通过 with 参数 config_file
+# 或环境变量 INPUT_CONFIG_FILE 指定其他路径。
+#
+# 优先级（从高到低）：
+#   1. with 参数（INPUT_* 环境变量）
+#   2. 本文件 mode 分段（parse: / validate:）
+#   3. 本文件全局段（顶层键）
+#   4. 内置默认值
+#
+# 注意：mode 不能在配置文件中设置，运行模式只能来自 with 参数；
+# Git 仓库路径由 actions/checkout 检出位置（GITHUB_WORKSPACE）决定，不支持 workspace 键。
+
+version: '' # 版本号；空值按空版本策略处理（时间戳或 nightly）
+commit: '' # 仅 parse：透传上游提交，40 位小写十六进制 SHA；未设置时使用 with 的 commit（默认 github.sha）
+default_nightly: false # 空版本是否推导 nightly；版本号非空时不受影响
+nightly_base_version: '' # nightly 基版本 X.Y.Z；设置后不再读取 Git Tag
+nightly_date: '' # nightly 日期，8 位数字 YYYYMMDD
+nightly_fallback: zero # 找不到正式版 Tag 时的策略：zero / prerelease / prerelease_bump / prerelease_or_zero / error
+fetch_tags: true # 是否尽力执行 git fetch --tags --quiet --force
+allow_existing_nightly: false # 仅 validate：是否允许同名 nightly Tag 已存在
+
+# mode 分段：只覆盖当前运行模式的参数，优先级高于全局段
+parse:
+  fetch_tags: false
+
+validate:
+  fetch_tags: true
+  allow_existing_nightly: false

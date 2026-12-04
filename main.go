@@ -4,28 +4,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dtapps/release-version-action/pkg/version"
 )
-
-type settings struct {
-	mode                 string
-	version              string
-	commit               string
-	defaultNightly       bool
-	nightlyBaseVersion   string
-	nightlyDate          string
-	nightlyFallback      string
-	fetchTags            bool
-	allowExistingNightly bool
-	configFile           string
-	configLoaded         bool
-}
-
-var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func main() {
 	if err := run(os.Stdout, os.Stderr); err != nil {
@@ -34,6 +19,7 @@ func main() {
 	}
 }
 
+// run 是 Action 的入口编排：读取输入、调用 pkg/version，再写出步骤输出。
 func run(stdout, stderr io.Writer) error {
 	printTimeInfo(stderr)
 
@@ -45,174 +31,129 @@ func run(stdout, stderr io.Writer) error {
 
 	switch cfg.mode {
 	case modeParse:
-		repo := repositoryForParse(cfg)
-		if repo != nil && cfg.fetchTags {
-			if err := repo.FetchTags(); err != nil {
-				_, _ = fmt.Fprintln(stderr, "提示：拉取远端 tag 失败，继续使用本地 tag 推导 nightly；离线使用可设置 fetch_tags=false")
-			}
-		}
-		version, err := resolveVersion(cfg.version, ResolveOptions{
-			NightlyBaseVersion: cfg.nightlyBaseVersion,
-			NightlyDate:        cfg.nightlyDate,
-			NightlyFallback:    cfg.nightlyFallback,
-		}, repo)
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(stdout, version.PreNote); err != nil {
-			return fmt.Errorf("写入解析结果失败: %w", err)
-		}
-		outputs := map[string]string{
-			"tag":          version.Tag,
-			"version":      version.Bare,
-			"prerelease":   strconv.FormatBool(version.Prerelease),
-			"version_type": version.VersionType,
-			"channel":      version.Channel,
-			"version_base": version.VersionBase,
-			"version_pkg":  version.VersionPkg,
-			"pre_note":     version.PreNote,
-			"commit":       normalizeCommit(cfg.commit),
-		}
-		if version.NightlyBase != "" {
-			outputs["nightly_base"] = version.NightlyBase
-		}
-		headRepo := newGitRepository()
-		if head, err := headRepo.HeadCommit(); err == nil && head != "" {
-			outputs["head_commit"] = head
-			outputs["commit_full"] = head
-			if short, err := headRepo.HeadCommitShort(); err == nil && short != "" {
-				outputs["commit_short"] = short
-			}
-		}
-		return writeOutputs(outputs)
-
+		return runParse(stdout, stderr, cfg)
 	case modeValidate:
-		result, err := validateVersion(cfg.version, ValidateOptions{
-			FetchTags:            cfg.fetchTags,
-			AllowExistingNightly: cfg.allowExistingNightly,
-		}, newGitRepository(), stderr)
-		if err != nil {
-			return err
-		}
-		message := fmt.Sprintf("版本号: %s\n", result.Tag)
-		if result.TagExists {
-			message += fmt.Sprintf("校验通过：tag %s 已存在（%s），符合覆盖策略\n", result.Tag, result.TagCommit)
-		} else {
-			message += fmt.Sprintf("校验通过：tag %s 不存在，可以发布\n", result.Tag)
-		}
-		if result.Prerelease {
-			message += "校验通过：预发布版本，跳过正式版新旧比较\n"
-		} else if result.LatestStable == "" {
-			message += "校验通过：本地没有可比较的正式版 tag\n"
-		} else {
-			message += fmt.Sprintf("校验通过：比上一个正式版 %s 新\n", result.LatestStable)
-		}
-		if _, err := fmt.Fprintln(stdout, strings.TrimSuffix(message, "\n")); err != nil {
-			return fmt.Errorf("写入校验结果失败: %w", err)
-		}
-		return writeOutputs(map[string]string{
-			"validated":     "true",
-			"tag":           result.Tag,
-			"prerelease":    strconv.FormatBool(result.Prerelease),
-			"tag_exists":    strconv.FormatBool(result.TagExists),
-			"latest_stable": result.LatestStable,
-			"tag_commit":    result.TagCommit,
-			"head_commit":   result.HeadCommit,
-		})
+		return runValidate(stdout, stderr, cfg)
 	default:
 		return fmt.Errorf("INPUT_MODE 必须是 parse / validate，当前值: %q", cfg.mode)
 	}
 }
 
-func readSettings() (settings, error) {
-	var errs []string
-
-	mode := os.Getenv("INPUT_MODE")
-	if mode != modeParse && mode != modeValidate {
-		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", mode))
-	}
-
-	configFile := getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
-	resolved, configLoaded, configErrs := resolveSettings(mode, configFile)
-	errs = append(errs, configErrs...)
-
-	cfg := settings{
-		mode:               mode,
-		version:            resolved["version"],
-		commit:             resolved["commit"],
-		nightlyBaseVersion: resolved["nightly_base_version"],
-		nightlyDate:        resolved["nightly_date"],
-		nightlyFallback:    resolved["nightly_fallback"],
-		configFile:         configFile,
-		configLoaded:       configLoaded,
-	}
-	cfg.defaultNightly = boolSetting(resolved, "default_nightly", &errs)
-	cfg.fetchTags = boolSetting(resolved, "fetch_tags", &errs)
-	cfg.allowExistingNightly = boolSetting(resolved, "allow_existing_nightly", &errs)
-
-	if normalizeVersionInput(cfg.version) == "" {
-		if cfg.defaultNightly {
-			cfg.version = "nightly"
-		} else {
-			cfg.version = formatTimestampVersion(time.Now())
+// runParse 解析版本号并写出 parse 模式的输出。
+func runParse(stdout, stderr io.Writer, cfg settings) error {
+	repo := repositoryForParse(cfg)
+	if repo != nil && cfg.fetchTags {
+		if err := repo.FetchTags(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "提示：拉取远端 tag 失败，继续使用本地 tag 推导 nightly；离线使用可设置 fetch_tags=false")
 		}
 	}
-	switch cfg.nightlyFallback {
-	case "zero", "prerelease", "prerelease_bump", "prerelease_or_zero", "error":
-	default:
-		errs = append(errs, fmt.Sprintf("INPUT_NIGHTLY_FALLBACK / 配置文件 nightly_fallback 必须是 zero / prerelease / prerelease_bump / prerelease_or_zero / error，当前值: %q", cfg.nightlyFallback))
+	var tags version.TagReader
+	if repo != nil {
+		tags = repo
 	}
-
-	if len(errs) > 0 {
-		return settings{}, fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
-	}
-	return cfg, nil
-}
-
-// boolSetting 解析合并后的布尔配置；失败时把错误写入 errs 并返回 false。
-func boolSetting(resolved map[string]string, key string, errs *[]string) bool {
-	parsed, err := strconv.ParseBool(resolved[key])
+	resolved, err := version.ResolveVersion(cfg.version, version.ResolveOptions{
+		NightlyBaseVersion: cfg.nightlyBaseVersion,
+		NightlyDate:        cfg.nightlyDate,
+		NightlyFallback:    cfg.nightlyFallback,
+	}, tags)
 	if err != nil {
-		*errs = append(*errs, fmt.Sprintf("INPUT_%s / 配置文件 %s 必须是布尔值，当前值: %q", strings.ToUpper(key), key, resolved[key]))
-		return false
+		return err
 	}
-	return parsed
+	if _, err := fmt.Fprintln(stdout, resolved.PreNote); err != nil {
+		return fmt.Errorf("写入解析结果失败: %w", err)
+	}
+	return writeOutputs(parseOutputs(cfg, resolved))
 }
 
-// printSettings 在开始执行前打印解析后的输入参数，便于排查流水线配置。
-func printSettings(w io.Writer, cfg settings) {
-	_, _ = fmt.Fprintln(w, "输入参数:")
-	_, _ = fmt.Fprintf(w, "  mode=%s（运行模式）\n", cfg.mode)
-	_, _ = fmt.Fprintf(w, "  version=%s（版本号，空版本会显示为解析后的默认值）\n", cfg.version)
-	_, _ = fmt.Fprintf(w, "  commit=%s（指定提交）\n", cfg.commit)
-	_, _ = fmt.Fprintf(w, "  default_nightly=%t（空版本是否推导 nightly）\n", cfg.defaultNightly)
-	_, _ = fmt.Fprintf(w, "  nightly_base_version=%s（nightly 基版本）\n", cfg.nightlyBaseVersion)
-	_, _ = fmt.Fprintf(w, "  nightly_date=%s（nightly 日期）\n", cfg.nightlyDate)
-	_, _ = fmt.Fprintf(w, "  nightly_fallback=%s（缺少正式版 Tag 时的回退策略）\n", cfg.nightlyFallback)
-	_, _ = fmt.Fprintf(w, "  fetch_tags=%t（是否拉取 Tag）\n", cfg.fetchTags)
-	_, _ = fmt.Fprintf(w, "  allow_existing_nightly=%t（是否允许同名 nightly Tag 已存在）\n", cfg.allowExistingNightly)
-	configState := "未找到，使用默认值"
-	if cfg.configLoaded {
-		configState = "已加载"
+// parseOutputs 组装 parse 模式的步骤输出；读取 HEAD 失败时只省略对应字段。
+func parseOutputs(cfg settings, resolved version.Version) map[string]string {
+	outputs := map[string]string{
+		"tag":          resolved.Tag,
+		"version":      resolved.Bare,
+		"prerelease":   strconv.FormatBool(resolved.Prerelease),
+		"version_type": resolved.VersionType,
+		"channel":      resolved.Channel,
+		"version_base": resolved.VersionBase,
+		"version_pkg":  resolved.VersionPkg,
+		"pre_note":     resolved.PreNote,
+		"commit":       normalizeCommit(cfg.commit),
 	}
-	_, _ = fmt.Fprintf(w, "  config_file=%s（配置文件，%s）\n", cfg.configFile, configState)
+	if resolved.NightlyBase != "" {
+		outputs["nightly_base"] = resolved.NightlyBase
+	}
+	headRepo := newGitRepository()
+	if head, err := headRepo.HeadCommit(); err == nil && head != "" {
+		outputs["head_commit"] = head
+		outputs["commit_full"] = head
+		if short, err := headRepo.HeadCommitShort(); err == nil && short != "" {
+			outputs["commit_short"] = short
+		}
+	}
+	return outputs
 }
 
-func normalizeCommit(commit string) string {
-	commit = strings.TrimSpace(commit)
-	if !commitPattern.MatchString(commit) {
-		return ""
+// runValidate 校验版本号与 Git Tag，并写出 validate 模式的输出。
+func runValidate(stdout, stderr io.Writer, cfg settings) error {
+	result, err := version.ValidateVersion(cfg.version, version.ValidateOptions{
+		FetchTags:            cfg.fetchTags,
+		AllowExistingNightly: cfg.allowExistingNightly,
+	}, newGitRepository(), stderr)
+	if err != nil {
+		return err
 	}
-	return commit
+	if _, err := fmt.Fprintln(stdout, validateMessage(result)); err != nil {
+		return fmt.Errorf("写入校验结果失败: %w", err)
+	}
+	return writeOutputs(map[string]string{
+		"validated":     "true",
+		"tag":           result.Tag,
+		"prerelease":    strconv.FormatBool(result.Prerelease),
+		"tag_exists":    strconv.FormatBool(result.TagExists),
+		"latest_stable": result.LatestStable,
+		"tag_commit":    result.TagCommit,
+		"head_commit":   result.HeadCommit,
+	})
 }
 
-func repositoryForParse(cfg settings) repository {
-	if !isNightlyKeyword(normalizeVersionInput(cfg.version)) || cfg.nightlyBaseVersion != "" {
+// validateMessage 组装校验通过后人读的说明文本。
+func validateMessage(result version.ValidationResult) string {
+	message := fmt.Sprintf("版本号: %s\n", result.Tag)
+	if result.TagExists {
+		message += fmt.Sprintf("校验通过：tag %s 已存在（%s），符合覆盖策略\n", result.Tag, result.TagCommit)
+	} else {
+		message += fmt.Sprintf("校验通过：tag %s 不存在，可以发布\n", result.Tag)
+	}
+	if result.Prerelease {
+		message += "校验通过：预发布版本，跳过正式版新旧比较\n"
+	} else if result.LatestStable == "" {
+		message += "校验通过：本地没有可比较的正式版 tag\n"
+	} else {
+		message += fmt.Sprintf("校验通过：比上一个正式版 %s 新\n", result.LatestStable)
+	}
+	return strings.TrimSuffix(message, "\n")
+}
+
+// repositoryForParse 判断解析阶段是否需要读取 Git Tag；不需要时返回 nil。
+func repositoryForParse(cfg settings) *version.GitRepository {
+	if !version.IsNightlyKeyword(cfg.version) || cfg.nightlyBaseVersion != "" {
 		return nil
 	}
 	return newGitRepository()
 }
 
+// newGitRepository 按 GITHUB_WORKSPACE 创建 Git 仓库读取器；未设置时使用当前目录。
+func newGitRepository() *version.GitRepository {
+	return version.NewGitRepository(os.Getenv("GITHUB_WORKSPACE"))
+}
+
+// printTimeInfo 打印当前时间和时区，便于核对 nightly 日期与时间戳版本号。
+func printTimeInfo(w io.Writer) {
+	location := version.LocalLocation()
+	now := time.Now().In(location)
+	_, _ = fmt.Fprintf(w, "当前时间: %s，时区: %s (%s)\n", now.Format(time.DateTime), location, now.Format("Z07:00"))
+}
+
+// writeOutputs 按 key 排序追加写入 GITHUB_OUTPUT，供后续步骤通过 outputs 读取。
 func writeOutputs(outputs map[string]string) (err error) {
 	path := os.Getenv("GITHUB_OUTPUT")
 	if path == "" {
@@ -243,11 +184,4 @@ func writeOutputs(outputs map[string]string) (err error) {
 		}
 	}
 	return nil
-}
-
-func getEnv(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }

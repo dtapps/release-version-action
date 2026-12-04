@@ -1,4 +1,7 @@
-package main
+// Package version 提供 release-version-action 的核心版本号解析与校验能力。
+// 该包不读取 GitHub Actions 的 INPUT_* 环境变量或配置文件，可被其他 Go 程序直接引用；
+// Action 入口、参数读取与 GITHUB_OUTPUT 输出仍保留在 main 包。
+package version
 
 import (
 	"fmt"
@@ -9,17 +12,14 @@ import (
 	"unicode"
 )
 
-const (
-	modeParse    = "parse"
-	modeValidate = "validate"
-)
-
+// ResolveOptions 控制 nightly 版本推导。
 type ResolveOptions struct {
 	NightlyBaseVersion string
 	NightlyDate        string
 	NightlyFallback    string
 }
 
+// Version 是解析后的版本信息。
 type Version struct {
 	Tag         string
 	Bare        string
@@ -32,7 +32,8 @@ type Version struct {
 	PreNote     string
 }
 
-type tagReader interface {
+// TagReader 提供 Git Tag 列表，便于测试或接入自定义数据源。
+type TagReader interface {
 	ListTags() ([]string, error)
 }
 
@@ -45,10 +46,12 @@ var (
 	prereleaseBasePattern = regexp.MustCompile(`(?i)^[vV]([0-9]+\.[0-9]+\.[0-9]+)-(?:rc|beta|alpha|nightly)(?:[.-][0-9A-Za-z.-]*)?$`)
 )
 
-func resolveVersion(input string, opts ResolveOptions, tags tagReader) (Version, error) {
-	input = normalizeVersionInput(input)
+// ResolveVersion 归一化并解析版本号；输入为空时按本地时区生成 vYYYYMMDDHHmmss。
+// 输入为 nightly / nightly.YYYYMMDD 时按 opts 与 tags 推导 nightly 版本。
+func ResolveVersion(input string, opts ResolveOptions, tags TagReader) (Version, error) {
+	input = normalizeInput(input)
 	if input == "" {
-		input = formatTimestampVersion(time.Now())
+		input = FormatTimestampVersion(time.Now())
 	}
 
 	if isNightlyKeyword(input) {
@@ -65,7 +68,12 @@ func resolveVersion(input string, opts ResolveOptions, tags tagReader) (Version,
 	return versionFromTag(tag), nil
 }
 
-func normalizeVersionInput(input string) string {
+// IsNightlyKeyword 判断输入（忽略空白）是否为 nightly 或 nightly.YYYYMMDD。
+func IsNightlyKeyword(input string) bool {
+	return isNightlyKeyword(normalizeInput(input))
+}
+
+func normalizeInput(input string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return -1
@@ -74,7 +82,7 @@ func normalizeVersionInput(input string) string {
 	}, input)
 }
 
-func resolveNightly(input string, opts ResolveOptions, tags tagReader) (Version, error) {
+func resolveNightly(input string, opts ResolveOptions, tags TagReader) (Version, error) {
 	datePart := opts.NightlyDate
 	if datePart == "" {
 		lower := strings.ToLower(input)
@@ -109,10 +117,10 @@ func resolveNightly(input string, opts ResolveOptions, tags tagReader) (Version,
 }
 
 func formatNightlyDate(now time.Time) string {
-	return now.In(localLocation()).Format("20060102")
+	return now.In(LocalLocation()).Format("20060102")
 }
 
-func nightlyBase(opts ResolveOptions, tags tagReader) (string, bool, error) {
+func nightlyBase(opts ResolveOptions, tags TagReader) (string, bool, error) {
 	if opts.NightlyBaseVersion != "" {
 		base, ok := parseBareVersion(opts.NightlyBaseVersion)
 		if !ok {
@@ -121,7 +129,7 @@ func nightlyBase(opts ResolveOptions, tags tagReader) (string, bool, error) {
 		return base, true, nil
 	}
 	if tags == nil {
-		return "", false, fmt.Errorf("解析 nightly 需要 Git 仓库或 INPUT_NIGHTLY_BASE_VERSION")
+		return "", false, fmt.Errorf("解析 nightly 需要 Git 仓库或 nightly 基版本")
 	}
 
 	allTags, err := tags.ListTags()

@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dtapps/release-version-action/pkg/version"
 )
 
 func clearActionEnv(t *testing.T) {
@@ -217,10 +222,18 @@ func TestRepositoryForParseNormalizesNightlyWhitespace(t *testing.T) {
 
 func TestNewGitRepositoryUsesGitHubWorkspace(t *testing.T) {
 	clearActionEnv(t)
-	workspace := t.TempDir()
-	t.Setenv("GITHUB_WORKSPACE", workspace)
-	if got := newGitRepository().workspace; got != workspace {
-		t.Fatalf("workspace = %q, want %q", got, workspace)
+	repoDir := initTempRepo(t)
+	t.Setenv("GITHUB_WORKSPACE", repoDir)
+	got, err := newGitRepository().HeadCommit()
+	if err != nil {
+		t.Fatalf("HeadCommit() error = %v", err)
+	}
+	want, err := version.NewGitRepository(repoDir).HeadCommit()
+	if err != nil {
+		t.Fatalf("HeadCommit() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("head = %q, want %q", got, want)
 	}
 }
 
@@ -285,5 +298,147 @@ func TestWriteOutputsReturnsFileError(t *testing.T) {
 	t.Setenv("GITHUB_OUTPUT", t.TempDir())
 	if err := writeOutputs(map[string]string{"tag": "v1.2.3"}); err == nil {
 		t.Fatal("writeOutputs() should fail when GITHUB_OUTPUT cannot be opened")
+	}
+}
+
+func TestPrintTimeInfo(t *testing.T) {
+	t.Setenv("TZ", "Asia/Shanghai")
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := time.Now().In(location).Add(-time.Second)
+	var output bytes.Buffer
+	printTimeInfo(&output)
+	after := time.Now().In(location).Add(time.Second)
+
+	const prefix = "当前时间: "
+	const suffix = "，时区: Asia/Shanghai (+08:00)\n"
+	text := output.String()
+	if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) {
+		t.Fatalf("output = %q, want current time and Asia/Shanghai (+08:00)", text)
+	}
+	timeText := strings.TrimSuffix(strings.TrimPrefix(text, prefix), suffix)
+	printed, err := time.ParseInLocation(time.DateTime, timeText, location)
+	if err != nil {
+		t.Fatalf("parse printed time %q: %v", timeText, err)
+	}
+	if printed.Before(before) || printed.After(after) {
+		t.Fatalf("printed time = %s, want between %s and %s", printed, before, after)
+	}
+}
+
+// initTempRepo 创建带一次空提交的临时 Git 仓库，返回仓库路径。
+// 添加一个指向不存在路径的远端，使 fetch_tags 的 git fetch 确定性失败，覆盖告警分支。
+func initTempRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "test")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "init")
+	runGit(t, dir, "remote", "add", "origin", "/nonexistent/release-version-action-fake.git")
+	return dir
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	command := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...) // #nosec G204 -- 测试辅助仅对 t.TempDir 中的仓库执行固定 git 子命令，参数由测试自身提供，不经过 shell。
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestNewGitRepositoryFallsBackToWorkingDirectory(t *testing.T) {
+	clearActionEnv(t)
+	repoDir := initTempRepo(t)
+	t.Chdir(repoDir)
+	got, err := newGitRepository().HeadCommit()
+	if err != nil {
+		t.Fatalf("HeadCommit() error = %v", err)
+	}
+	want, err := version.NewGitRepository(repoDir).HeadCommit()
+	if err != nil {
+		t.Fatalf("HeadCommit() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("head = %q, want %q", got, want)
+	}
+}
+
+func TestRunValidatePassesWithExistingStableTag(t *testing.T) {
+	clearActionEnv(t)
+	repoDir := initTempRepo(t)
+	runGit(t, repoDir, "tag", "v1.2.3")
+	t.Setenv("GITHUB_WORKSPACE", repoDir)
+	t.Setenv("INPUT_MODE", "validate")
+	t.Setenv("INPUT_VERSION", "v1.2.4")
+	outputPath := setupOutputFile(t)
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	for _, want := range []string{
+		"校验通过：tag v1.2.4 不存在，可以发布",
+		"校验通过：比上一个正式版 v1.2.3 新",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout missing %q:\n%s", want, stdout.String())
+		}
+	}
+	for _, want := range []string{
+		"validated=true\n",
+		"latest_stable=v1.2.3\n",
+		"tag_exists=false\n",
+		"head_commit=",
+	} {
+		if !strings.Contains(readOutputFile(t, outputPath), want) {
+			t.Errorf("GITHUB_OUTPUT missing %q", want)
+		}
+	}
+	// 临时仓库没有远端，fetch_tags 默认开启时应只告警并继续使用本地 Tag。
+	if !strings.Contains(stderr.String(), "拉取远端 tag 失败") {
+		t.Errorf("stderr missing fetch warning:\n%s", stderr.String())
+	}
+}
+
+func TestRunValidateRejectsDuplicateTag(t *testing.T) {
+	clearActionEnv(t)
+	repoDir := initTempRepo(t)
+	runGit(t, repoDir, "tag", "v1.2.3")
+	t.Setenv("GITHUB_WORKSPACE", repoDir)
+	t.Setenv("INPUT_MODE", "validate")
+	t.Setenv("INPUT_VERSION", "v1.2.3")
+	t.Setenv("INPUT_FETCH_TAGS", "false")
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err == nil {
+		t.Fatal("run() should fail for duplicate tag")
+	} else if !strings.Contains(err.Error(), "已存在") {
+		t.Fatalf("run() error = %v", err)
+	}
+}
+
+func TestRunParseNightlyFallsBackToZeroWithoutStableTags(t *testing.T) {
+	clearActionEnv(t)
+	repoDir := initTempRepo(t)
+	t.Setenv("GITHUB_WORKSPACE", repoDir)
+	t.Setenv("INPUT_MODE", "parse")
+	t.Setenv("INPUT_VERSION", "nightly")
+	t.Setenv("INPUT_NIGHTLY_DATE", "20261127")
+	t.Setenv("INPUT_NIGHTLY_FALLBACK", "prerelease_bump")
+	outputPath := setupOutputFile(t)
+	var stdout, stderr bytes.Buffer
+	if err := run(&stdout, &stderr); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	for _, want := range []string{
+		"tag=v0.0.1-nightly.20261127\n",
+		"nightly_base=0.0.1\n",
+		"channel=nightly\n",
+	} {
+		if !strings.Contains(readOutputFile(t, outputPath), want) {
+			t.Errorf("GITHUB_OUTPUT missing %q", want)
+		}
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package version
 
 import (
 	"math/big"
@@ -41,12 +41,12 @@ func TestResolveVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveVersion(tt.input, ResolveOptions{}, nil)
+			got, err := ResolveVersion(tt.input, ResolveOptions{}, nil)
 			if err != nil {
-				t.Fatalf("resolveVersion() error = %v", err)
+				t.Fatalf("ResolveVersion() error = %v", err)
 			}
 			if got.Tag != tt.tag || got.Bare != tt.bare || got.Prerelease != tt.prerelease || got.Channel != tt.channel || got.VersionBase != tt.base || got.VersionPkg != tt.pkg {
-				t.Fatalf("resolveVersion() = %+v, want tag=%q bare=%q prerelease=%v channel=%q base=%q pkg=%q", got, tt.tag, tt.bare, tt.prerelease, tt.channel, tt.base, tt.pkg)
+				t.Fatalf("ResolveVersion() = %+v, want tag=%q bare=%q prerelease=%v channel=%q base=%q pkg=%q", got, tt.tag, tt.bare, tt.prerelease, tt.channel, tt.base, tt.pkg)
 			}
 		})
 	}
@@ -54,23 +54,23 @@ func TestResolveVersion(t *testing.T) {
 
 func TestResolveVersionGeneratesTimestampWhenEmpty(t *testing.T) {
 	for _, input := range []string{"", " \n\t"} {
-		got, err := resolveVersion(input, ResolveOptions{}, nil)
+		got, err := ResolveVersion(input, ResolveOptions{}, nil)
 		if err != nil {
-			t.Fatalf("resolveVersion(%q) error = %v", input, err)
+			t.Fatalf("ResolveVersion(%q) error = %v", input, err)
 		}
 		if !regexp.MustCompile(`^v[0-9]{14}$`).MatchString(got.Tag) {
-			t.Fatalf("resolveVersion(%q) tag = %q, want vYYYYMMDDHHmmss", input, got.Tag)
+			t.Fatalf("ResolveVersion(%q) tag = %q, want vYYYYMMDDHHmmss", input, got.Tag)
 		}
 		if got.Bare != got.Tag[1:] || got.Prerelease || got.Channel != "stable" {
-			t.Fatalf("resolveVersion(%q) metadata = %+v", input, got)
+			t.Fatalf("ResolveVersion(%q) metadata = %+v", input, got)
 		}
 	}
 }
 
 func TestResolveVersionRejectsInvalidInput(t *testing.T) {
 	for _, input := range []string{`v1.2.3"x`, "v1.2.3;rm", "v1.2/3", "v1.2.3@1"} {
-		if _, err := resolveVersion(input, ResolveOptions{}, nil); err == nil {
-			t.Errorf("resolveVersion(%q) should fail", input)
+		if _, err := ResolveVersion(input, ResolveOptions{}, nil); err == nil {
+			t.Errorf("ResolveVersion(%q) should fail", input)
 		}
 	}
 }
@@ -184,19 +184,19 @@ func TestResolveNightly(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var tags tagReader
+			var tags TagReader
 			if tt.tags != nil {
 				tags = fakeTagReader{tags: tt.tags}
 			}
-			got, err := resolveVersion(tt.input, tt.opts, tags)
+			got, err := ResolveVersion(tt.input, tt.opts, tags)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("resolveVersion() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("ResolveVersion() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.wantErr {
 				return
 			}
 			if got.Tag != tt.wantTag || got.NightlyBase != tt.wantBase {
-				t.Fatalf("resolveVersion() = %+v, want tag=%q base=%q", got, tt.wantTag, tt.wantBase)
+				t.Fatalf("ResolveVersion() = %+v, want tag=%q base=%q", got, tt.wantTag, tt.wantBase)
 			}
 			if !got.Prerelease || got.Channel != "nightly" {
 				t.Fatalf("nightly metadata = %+v", got)
@@ -219,20 +219,33 @@ func TestFormatNightlyDateUsesLocalLocation(t *testing.T) {
 }
 
 func TestResolveNightlyNeedsRepositoryOrExplicitBase(t *testing.T) {
-	_, err := resolveVersion("nightly", ResolveOptions{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "INPUT_NIGHTLY_BASE_VERSION") {
+	_, err := ResolveVersion("nightly", ResolveOptions{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "nightly 基版本") {
 		t.Fatalf("error = %v", err)
 	}
 }
 
 func TestResolveNightlyPrereleaseBumpFallsBackToZeroWithoutPrerelease(t *testing.T) {
 	t.Setenv("TZ", "Asia/Shanghai")
-	got, err := resolveVersion("nightly", ResolveOptions{NightlyDate: "20261127", NightlyFallback: "prerelease_bump"}, fakeTagReader{tags: []string{}})
+	got, err := ResolveVersion("nightly", ResolveOptions{NightlyDate: "20261127", NightlyFallback: "prerelease_bump"}, fakeTagReader{tags: []string{}})
 	if err != nil {
-		t.Fatalf("resolveVersion() error = %v", err)
+		t.Fatalf("ResolveVersion() error = %v", err)
 	}
 	if got.Tag != "v0.0.1-nightly.20261127" || got.NightlyBase != "0.0.1" {
-		t.Fatalf("resolveVersion() = tag=%q base=%q", got.Tag, got.NightlyBase)
+		t.Fatalf("ResolveVersion() = tag=%q base=%q", got.Tag, got.NightlyBase)
+	}
+}
+
+func TestIsNightlyKeyword(t *testing.T) {
+	for _, input := range []string{"nightly", "NIGHTLY", " nightly\n", "nightly.20261127"} {
+		if !IsNightlyKeyword(input) {
+			t.Errorf("IsNightlyKeyword(%q) = false, want true", input)
+		}
+	}
+	for _, input := range []string{"", "v1.2.3-nightly", "night"} {
+		if IsNightlyKeyword(input) {
+			t.Errorf("IsNightlyKeyword(%q) = true, want false", input)
+		}
 	}
 }
 

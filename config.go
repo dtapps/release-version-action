@@ -7,13 +7,38 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/dtapps/release-version-action/pkg/version"
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	modeParse    = "parse"
+	modeValidate = "validate"
+)
+
 const defaultConfigPath = ".github/release-version.yml"
+
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// settings 是合并优先级后得到的 Action 输入参数。
+type settings struct {
+	mode                 string
+	version              string
+	commit               string
+	defaultNightly       bool
+	nightlyBaseVersion   string
+	nightlyDate          string
+	nightlyFallback      string
+	fetchTags            bool
+	allowExistingNightly bool
+	configFile           string
+	configLoaded         bool
+}
 
 // configKeys 是配置文件允许的键名，用于环境变量合并；mode 不在其中，只能来自 with 参数。
 var configKeys = map[string]bool{
@@ -141,4 +166,95 @@ func applyFileSettings(resolved map[string]string, s fileSettings) {
 	if s.AllowExistingNightly != nil {
 		resolved["allow_existing_nightly"] = strconv.FormatBool(*s.AllowExistingNightly)
 	}
+}
+
+// readSettings 读取并校验 Action 输入；校验失败时聚合所有错误一次性返回。
+func readSettings() (settings, error) {
+	var errs []string
+
+	mode := os.Getenv("INPUT_MODE")
+	if mode != modeParse && mode != modeValidate {
+		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", mode))
+	}
+
+	configFile := getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
+	resolved, configLoaded, configErrs := resolveSettings(mode, configFile)
+	errs = append(errs, configErrs...)
+
+	cfg := settings{
+		mode:               mode,
+		version:            resolved["version"],
+		commit:             resolved["commit"],
+		nightlyBaseVersion: resolved["nightly_base_version"],
+		nightlyDate:        resolved["nightly_date"],
+		nightlyFallback:    resolved["nightly_fallback"],
+		configFile:         configFile,
+		configLoaded:       configLoaded,
+	}
+	cfg.defaultNightly = boolSetting(resolved, "default_nightly", &errs)
+	cfg.fetchTags = boolSetting(resolved, "fetch_tags", &errs)
+	cfg.allowExistingNightly = boolSetting(resolved, "allow_existing_nightly", &errs)
+
+	if strings.TrimSpace(cfg.version) == "" {
+		if cfg.defaultNightly {
+			cfg.version = "nightly"
+		} else {
+			cfg.version = version.FormatTimestampVersion(time.Now())
+		}
+	}
+	switch cfg.nightlyFallback {
+	case "zero", "prerelease", "prerelease_bump", "prerelease_or_zero", "error":
+	default:
+		errs = append(errs, fmt.Sprintf("INPUT_NIGHTLY_FALLBACK / 配置文件 nightly_fallback 必须是 zero / prerelease / prerelease_bump / prerelease_or_zero / error，当前值: %q", cfg.nightlyFallback))
+	}
+
+	if len(errs) > 0 {
+		return settings{}, fmt.Errorf("参数校验失败:\n  - %s", strings.Join(errs, "\n  - "))
+	}
+	return cfg, nil
+}
+
+// boolSetting 解析合并后的布尔配置；失败时把错误写入 errs 并返回 false。
+func boolSetting(resolved map[string]string, key string, errs *[]string) bool {
+	parsed, err := strconv.ParseBool(resolved[key])
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("INPUT_%s / 配置文件 %s 必须是布尔值，当前值: %q", strings.ToUpper(key), key, resolved[key]))
+		return false
+	}
+	return parsed
+}
+
+// printSettings 在开始执行前打印解析后的输入参数，便于排查流水线配置。
+func printSettings(w io.Writer, cfg settings) {
+	_, _ = fmt.Fprintln(w, "输入参数:")
+	_, _ = fmt.Fprintf(w, "  mode=%s（运行模式）\n", cfg.mode)
+	_, _ = fmt.Fprintf(w, "  version=%s（版本号，空版本会显示为解析后的默认值）\n", cfg.version)
+	_, _ = fmt.Fprintf(w, "  commit=%s（指定提交）\n", cfg.commit)
+	_, _ = fmt.Fprintf(w, "  default_nightly=%t（空版本是否推导 nightly）\n", cfg.defaultNightly)
+	_, _ = fmt.Fprintf(w, "  nightly_base_version=%s（nightly 基版本）\n", cfg.nightlyBaseVersion)
+	_, _ = fmt.Fprintf(w, "  nightly_date=%s（nightly 日期）\n", cfg.nightlyDate)
+	_, _ = fmt.Fprintf(w, "  nightly_fallback=%s（缺少正式版 Tag 时的回退策略）\n", cfg.nightlyFallback)
+	_, _ = fmt.Fprintf(w, "  fetch_tags=%t（是否拉取 Tag）\n", cfg.fetchTags)
+	_, _ = fmt.Fprintf(w, "  allow_existing_nightly=%t（是否允许同名 nightly Tag 已存在）\n", cfg.allowExistingNightly)
+	configState := "未找到，使用默认值"
+	if cfg.configLoaded {
+		configState = "已加载"
+	}
+	_, _ = fmt.Fprintf(w, "  config_file=%s（配置文件，%s）\n", cfg.configFile, configState)
+}
+
+// normalizeCommit 只接受 40 位小写十六进制 SHA，其他值输出空字符串。
+func normalizeCommit(commit string) string {
+	commit = strings.TrimSpace(commit)
+	if !commitPattern.MatchString(commit) {
+		return ""
+	}
+	return commit
+}
+
+func getEnv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

@@ -292,6 +292,36 @@ go test ./...
 
 Docker Action 会将 `with` 参数注入为 `INPUT_*` 环境变量，并将步骤输出写入 `GITHUB_OUTPUT` 指定的文件。本地运行时可模拟这两个变量，同时设置 `GITHUB_WORKSPACE` 指向 Git 仓库。
 
+### 作为 Go 库使用
+
+核心版本号解析与校验逻辑已抽取到 `pkg/version`，该包不读取 `INPUT_*` 环境变量或配置文件，可直接被其他 Go 程序引用：
+
+```go
+import (
+	"os"
+
+	"github.com/dtapps/release-version-action/pkg/version"
+)
+
+// 解析普通版本，不需要 Git 仓库
+resolved, err := version.ResolveVersion("v1.2.3-rc.1", version.ResolveOptions{}, nil)
+
+// 在 Git 仓库中校验版本与 Tag
+repo := version.NewGitRepository("/path/to/repository")
+result, err := version.ValidateVersion("v1.2.4", version.ValidateOptions{
+	FetchTags: true,
+}, repo, os.Stderr)
+```
+
+- `ResolveVersion`：归一化版本号、识别渠道、推导 nightly；输入为空时按本地时区生成时间戳版本。
+- `ValidateVersion`：校验重复 Tag 与正式版新旧关系。传入裸 `nightly` 会失败，需先解析出具体 Tag。
+- `NewGitRepository`：基于本地 `git` 命令的 `Repository` 实现；也可自行实现 `Repository` / `TagReader` 接口接入其他数据源。
+- `IsNightlyKeyword`：判断输入是否为 `nightly` / `nightly.YYYYMMDD`。
+- `LocalLocation` / `FormatTimestampVersion`：时区与时间戳版本工具。
+- `ParseCreatedAt` / `DisplayTime`：解析时间并按指定时区格式化为日期。
+
+`parse` / `validate` 模式判定、`INPUT_*` 环境变量、配置文件读取和 `GITHUB_OUTPUT` 输出属于 Action 外壳，仍保留在 `main` 包。
+
 ## 许可证
 
 MIT License

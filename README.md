@@ -1,6 +1,6 @@
 # release-version-action（GitHub Action）
 
-[![Release](https://img.shields.io/github/v/release/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/releases) [![Go Version](https://img.shields.io/github/go-mod/go-version/dtapps/release-version-action?style=flat)](https://go.dev/) [![License](https://img.shields.io/github/license/dtapps/release-version-action?style=flat)](LICENSE) [![Stars](https://img.shields.io/github/stars/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/stargazers) [![Issues](https://img.shields.io/github/issues/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/issues)
+[![GitHub 访问](https://visitor-badge.laobi.icu/badge?page_id=github/dtapps/release-version-action)](https://github.com/dtapps/release-version-action) [![GitHub 最新版本](https://img.shields.io/github/v/release/dtapps/release-version-action?style=flat)](https://github.com/dtapps/release-version-action/releases) [![GitHub 距离上次发布](https://img.shields.io/github/release-date/dtapps/release-version-action)](https://github.com/dtapps/release-version-action) [![GHCR 拉取次数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fdtapps%2Frelease-version-action%2Frelease-version-action&query=downloadCount&label=ghcr%20pulls&logo=docker&logoColor=white&color=2496ed)](https://github.com/dtapps/release-version-action/pkgs/container/release-version-action) [![GitHub 仓库年龄](https://img.shields.io/github/created-at/dtapps/release-version-action)](https://github.com/dtapps/release-version-action) [![Go 版本](https://img.shields.io/github/go-mod/go-version/dtapps/release-version-action?style=flat)](https://go.dev/) [![许可证](https://img.shields.io/github/license/dtapps/release-version-action?style=flat)](LICENSE)
 
 在 GitHub Actions 中解析发版版本号、推导 nightly 版本，并校验版本号与 Git Tag。与 [CNB 版 release-version](https://cnb.cool/dtapp/plugins/release-version) 使用相同的版本规则，参数由 `settings` 改为 `with`，输出通过步骤 `outputs` 传递。
 
@@ -325,3 +325,11 @@ result, err := version.ValidateVersion("v1.2.4", version.ValidateOptions{
 ## 许可证
 
 MIT License
+
+## Star 走势
+
+[![Star 走势](https://api.star-history.com/chart?repos=dtapps/release-version-action&type=date&legend=top-left)](https://www.star-history.com/?repos=dtapps%2Fskills&type=date&legend=top-left)
+
+## 下载量统计图
+
+[![下载量统计图](https://release-monitor.com/chart/dtapps/release-version-action.svg?stable=5)](https://release-monitor.com/#/dtapps/release-version-action)

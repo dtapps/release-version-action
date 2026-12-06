@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,6 +23,9 @@ const (
 )
 
 const defaultConfigPath = ".github/release-version.yml"
+
+// defaultConfigPaths 是未传 config_file 时依次探测的默认配置文件；只支持 yml / yaml。
+var defaultConfigPaths = []string{defaultConfigPath, ".github/release-version.yaml"}
 
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -85,7 +89,7 @@ func (c fileConfig) section(mode string) *fileSettings {
 // loadConfigFile 读取并解析配置文件；文件不存在时 ok=false，不算错误。
 // 未知键、嵌套分段或非法类型都会报错；解析成功后按 mode 挑出对应分段。
 func loadConfigFile(path, mode string) (fileConfig, *fileSettings, bool, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- 路径来自 with 参数 config_file，读取配置文件本就需要调用方指定路径；解析器只接受白名单键。
+	data, err := os.ReadFile(path) // #nosec G304 G703 -- 路径来自 with 参数 config_file，读取配置文件本就需要调用方指定路径；解析器只接受白名单键。
 	if errors.Is(err, fs.ErrNotExist) {
 		return fileConfig{}, nil, false, nil
 	}
@@ -168,6 +172,28 @@ func applyFileSettings(resolved map[string]string, s fileSettings) {
 	}
 }
 
+// isYAMLConfigPath 判断配置文件路径的扩展名是否为支持的 .yml / .yaml。
+func isYAMLConfigPath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yml", ".yaml":
+		return true
+	}
+	return false
+}
+
+// resolveConfigPath 决定要加载的配置文件：显式传入时原样使用，未传入时按默认顺序取第一个存在的默认配置。
+func resolveConfigPath(input string) string {
+	if input != "" {
+		return input
+	}
+	for _, path := range defaultConfigPaths {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return defaultConfigPath
+}
+
 // readSettings 读取并校验 Action 输入；校验失败时聚合所有错误一次性返回。
 func readSettings() (settings, error) {
 	var errs []string
@@ -177,7 +203,11 @@ func readSettings() (settings, error) {
 		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", mode))
 	}
 
-	configFile := getEnv("INPUT_CONFIG_FILE", defaultConfigPath)
+	inputConfigFile := strings.TrimSpace(os.Getenv("INPUT_CONFIG_FILE"))
+	if inputConfigFile != "" && !isYAMLConfigPath(inputConfigFile) {
+		errs = append(errs, fmt.Sprintf("INPUT_CONFIG_FILE 只支持 .yml / .yaml，当前值: %q", inputConfigFile))
+	}
+	configFile := resolveConfigPath(inputConfigFile)
 	resolved, configLoaded, configErrs := resolveSettings(mode, configFile)
 	errs = append(errs, configErrs...)
 
@@ -250,11 +280,4 @@ func normalizeCommit(commit string) string {
 		return ""
 	}
 	return commit
-}
-
-func getEnv(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }

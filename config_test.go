@@ -266,3 +266,63 @@ func TestReadSettingsDefaultsToConfigPath(t *testing.T) {
 		t.Fatalf("cfg.configFile = %q", cfg.configFile)
 	}
 }
+
+func TestReadSettingsProbesDefaultConfigFiles(t *testing.T) {
+	tests := []struct {
+		name string
+		file string
+	}{
+		{name: "优先 yml", file: ".github/release-version.yml"},
+		{name: "兜底 yaml", file: ".github/release-version.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearActionEnv(t)
+			setupOutputFile(t)
+			t.Setenv("INPUT_MODE", "parse")
+			dir := t.TempDir()
+			t.Chdir(dir)
+			path := filepath.Join(dir, tt.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+				t.Fatalf("mkdir config dir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte("parse:\n  version: v1.2.4\n"), 0o600); err != nil {
+				t.Fatalf("write config file: %v", err)
+			}
+			cfg, err := readSettings()
+			if err != nil {
+				t.Fatalf("readSettings() error = %v", err)
+			}
+			if cfg.configFile != tt.file || !cfg.configLoaded || cfg.version != "v1.2.4" {
+				t.Fatalf("cfg = %+v", cfg)
+			}
+		})
+	}
+}
+
+func TestReadSettingsRejectsUnsupportedConfigExtension(t *testing.T) {
+	clearActionEnv(t)
+	setupOutputFile(t)
+	t.Setenv("INPUT_MODE", "parse")
+	t.Setenv("INPUT_CONFIG_FILE", "config/release-version.json")
+	_, err := readSettings()
+	if err == nil || !strings.Contains(err.Error(), "只支持 .yml / .yaml") {
+		t.Fatalf("readSettings() error = %v", err)
+	}
+}
+
+func TestIsYAMLConfigPath(t *testing.T) {
+	tests := map[string]bool{
+		"release-version.yml":         true,
+		"release-version.yaml":        true,
+		".github/release-version.YML": true,
+		"release-version.json":        false,
+		"release-version":             false,
+		"release-version.yml.bak":     false,
+	}
+	for path, want := range tests {
+		if got := isYAMLConfigPath(path); got != want {
+			t.Fatalf("isYAMLConfigPath(%q) = %t, want %t", path, got, want)
+		}
+	}
+}

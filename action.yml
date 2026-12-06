@@ -44,9 +44,9 @@ inputs:
     required: false
     default: 'false'
   config_file:
-    description: '配置文件路径；文件不存在时按默认值继续，存在但内容非法时失败'
+    description: '配置文件路径，只支持 .yml / .yaml；未传入时依次读取 .github/release-version.yml、.github/release-version.yaml，都没有则按默认值继续（配置文件不是必需），存在但内容非法时失败'
     required: false
-    default: '.github/release-version.yml'
+    default: ''
 
 outputs:
   tag:

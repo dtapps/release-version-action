@@ -1,7 +1,8 @@
 # release-version-action 配置文件示例：全量参数参考
 #
-# 默认路径为 .github/release-version.yml，可通过 with 参数 config_file
-# 或环境变量 INPUT_CONFIG_FILE 指定其他路径。
+# 不传 config_file 时依次读取 .github/release-version.yml、.github/release-version.yaml；
+# 也可通过 with 参数 config_file 或环境变量 INPUT_CONFIG_FILE 指定路径（只支持 .yml / .yaml）。
+# 文件不存在不报错，按默认值继续。
 #
 # 优先级（从高到低）：
 #   1. with 参数（INPUT_* 环境变量）

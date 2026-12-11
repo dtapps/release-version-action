@@ -30,17 +30,18 @@ func run(stdout, stderr io.Writer) error {
 	printSettings(stderr, cfg)
 
 	switch cfg.mode {
-	case modeParse:
+	case modeParse, modeParsePrefix:
 		return runParse(stdout, stderr, cfg)
-	case modeValidate:
+	case modeValidate, modeValidatePrefix:
 		return runValidate(stdout, stderr, cfg)
 	default:
-		return fmt.Errorf("INPUT_MODE 必须是 parse / validate，当前值: %q", cfg.mode)
+		return fmt.Errorf("INPUT_MODE 必须是 parse / parse-prefix / validate / validate-prefix，当前值: %q", cfg.mode)
 	}
 }
 
-// runParse 解析版本号并写出 parse 模式的输出。
+// runParse 解析版本号并写出 parse 模式的输出；parse-prefix 按「名称-版本」形式解析。
 func runParse(stdout, stderr io.Writer, cfg settings) error {
+	prefixed := cfg.mode == modeParsePrefix
 	repo := repositoryForParse(cfg)
 	if repo != nil && cfg.fetchTags {
 		if err := repo.FetchTags(); err != nil {
@@ -51,22 +52,29 @@ func runParse(stdout, stderr io.Writer, cfg settings) error {
 	if repo != nil {
 		tags = repo
 	}
-	resolved, err := version.ResolveVersion(cfg.version, version.ResolveOptions{
+	resolveOpts := version.ResolveOptions{
 		NightlyBaseVersion: cfg.nightlyBaseVersion,
 		NightlyDate:        cfg.nightlyDate,
 		NightlyFallback:    cfg.nightlyFallback,
-	}, tags)
+	}
+	var resolved version.Version
+	var err error
+	if prefixed {
+		resolved, err = version.ResolveVersionPrefixed(cfg.version, resolveOpts, tags)
+	} else {
+		resolved, err = version.ResolveVersion(cfg.version, resolveOpts, tags)
+	}
 	if err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(stdout, resolved.PreNote); err != nil {
 		return fmt.Errorf("写入解析结果失败: %w", err)
 	}
-	return writeOutputs(parseOutputs(cfg, resolved))
+	return writeOutputs(parseOutputs(cfg, prefixed, resolved))
 }
 
 // parseOutputs 组装 parse 模式的步骤输出；读取 HEAD 失败时只省略对应字段。
-func parseOutputs(cfg settings, resolved version.Version) map[string]string {
+func parseOutputs(cfg settings, prefixed bool, resolved version.Version) map[string]string {
 	outputs := map[string]string{
 		"tag":          resolved.Tag,
 		"version":      resolved.Bare,
@@ -77,6 +85,9 @@ func parseOutputs(cfg settings, resolved version.Version) map[string]string {
 		"version_pkg":  resolved.VersionPkg,
 		"pre_note":     resolved.PreNote,
 		"commit":       normalizeCommit(cfg.commit),
+	}
+	if prefixed {
+		outputs["name"] = resolved.Name
 	}
 	if resolved.NightlyBase != "" {
 		outputs["nightly_base"] = resolved.NightlyBase
@@ -92,11 +103,12 @@ func parseOutputs(cfg settings, resolved version.Version) map[string]string {
 	return outputs
 }
 
-// runValidate 校验版本号与 Git Tag，并写出 validate 模式的输出。
+// runValidate 校验版本号与 Git Tag，并写出 validate 模式的输出；validate-prefix 按「名称-版本」形式校验。
 func runValidate(stdout, stderr io.Writer, cfg settings) error {
 	result, err := version.ValidateVersion(cfg.version, version.ValidateOptions{
 		FetchTags:            cfg.fetchTags,
 		AllowExistingNightly: cfg.allowExistingNightly,
+		Prefixed:             cfg.mode == modeValidatePrefix,
 	}, newGitRepository(), stderr)
 	if err != nil {
 		return err
@@ -134,11 +146,18 @@ func validateMessage(result version.ValidationResult) string {
 }
 
 // repositoryForParse 判断解析阶段是否需要读取 Git Tag；不需要时返回 nil。
+// 前缀模式下的 lib-nightly 也走自动推导，且基版本只看同前缀 tag。
 func repositoryForParse(cfg settings) *version.GitRepository {
-	if !version.IsNightlyKeyword(cfg.version) || cfg.nightlyBaseVersion != "" {
+	if cfg.nightlyBaseVersion != "" {
 		return nil
 	}
-	return newGitRepository()
+	if version.IsNightlyKeyword(cfg.version) {
+		return newGitRepository()
+	}
+	if cfg.mode == modeParsePrefix && version.IsPrefixedNightlyKeyword(cfg.version) {
+		return newGitRepository()
+	}
+	return nil
 }
 
 // newGitRepository 按 GITHUB_WORKSPACE 创建 Git 仓库读取器；未设置时使用当前目录。

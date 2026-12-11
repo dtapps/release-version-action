@@ -9,6 +9,7 @@ Resolves release versions in GitHub Actions, derives nightly versions, and valid
 - Parses stable versions and `rc`, `beta`, `alpha`, and `nightly` prereleases
 - Derives a nightly version when the version is empty; uses `default_nightly` to select nightly or generates a `vYYYYMMDDHHmmss` timestamp version by default
 - Derives nightly versions from the latest stable tag or an explicitly specified base version
+- `parse-prefix` / `validate-prefix` modes support `name-version` forms (e.g. `lib-v1.2.3`), with nightly derivation and ordering scoped to tags of the same prefix
 - Validates duplicate tags and stable-version ordering, with an option to allow re-running the same nightly on the same day
 - Outputs the version, channel, packaging version, and commit information
 - Does not create, delete, or move Releases or Git tags
@@ -51,18 +52,18 @@ In production, replace `@main` with a verified version tag or commit SHA.
 
 GitHub Actions converts `with` parameters into `INPUT_*` environment variables inside the container. Booleans use `true` / `false`.
 
-| Parameter                | Type    | Default              | Description                                                                                                                                                                                                                                                                         |
-|--------------------------|---------|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `mode`                   | string  | Required, no default | `parse` / `validate`                                                                                                                                                                                                                                                                |
-| `version`                | string  | Auto-generated       | Version to parse or validate. When empty or all whitespace: with `default_nightly: false` (default), generates `vYYYYMMDDHHmmss` in the local timezone (e.g. `v20260407144938`); with `default_nightly: true`, derives a nightly version (equivalent to setting `version: nightly`) |
-| `commit`                 | string  | `${{ github.sha }}`  | `parse` only: pass-through commit, accepts only a 40-character lowercase hex SHA; invalid values output an empty string                                                                                                                                                             |
-| `default_nightly`        | boolean | `false`              | Only affects an empty version: when `true`, an empty version is treated as `version: nightly`; a non-empty version is parsed as-is and is not affected by this flag                                                                                                                 |
-| `nightly_base_version`   | string  | `""`                 | Nightly base version `X.Y.Z`; when set, Git tags are not read and the patch number is incremented                                                                                                                                                                                   |
-| `nightly_date`           | string  | `""`                 | Overrides the nightly date in `YYYYMMDD` format; otherwise the date is taken from `nightly.YYYYMMDD`, falling back to the current day                                                                                                                                               |
-| `nightly_fallback`       | string  | `zero`               | Strategy when no stable tag is found; see below                                                                                                                                                                                                                                     |
-| `fetch_tags`             | boolean | `true`               | Whether to attempt `git fetch --tags --quiet --force`; failures only produce a warning and local tags are still used                                                                                                                                                                |
-| `allow_existing_nightly` | boolean | `false`              | During validation, whether to allow an existing nightly tag of the same name; has no effect on other channels                                                                                                                                                                       |
-| `config_file`            | string  | `""`                 | Config file path; only `.yml` / `.yaml` are supported. When omitted, `.github/release-version.yml` then `.github/release-version.yaml` are probed. A missing file falls back to defaults; an invalid file fails                                                                     |
+| Parameter                | Type    | Default              | Description                                                                                                                                                                                                                                                                                                                                     |
+|--------------------------|---------|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `mode`                   | string  | Required, no default | `parse` / `parse-prefix` / `validate` / `validate-prefix`                                                                                                                                                                                                                                                                                       |
+| `version`                | string  | Auto-generated       | Version to parse or validate. When empty or all whitespace: with `default_nightly: false` (default), generates `vYYYYMMDDHHmmss` in the local timezone (e.g. `v20260407144938`); with `default_nightly: true`, derives a nightly version (equivalent to setting `version: nightly`). Prefix modes (`*-prefix`) reject an empty version and fail |
+| `commit`                 | string  | `${{ github.sha }}`  | `parse` only: pass-through commit, accepts only a 40-character lowercase hex SHA; invalid values output an empty string                                                                                                                                                                                                                         |
+| `default_nightly`        | boolean | `false`              | Only affects an empty version: when `true`, an empty version is treated as `version: nightly`; a non-empty version is parsed as-is and is not affected by this flag                                                                                                                                                                             |
+| `nightly_base_version`   | string  | `""`                 | Nightly base version `X.Y.Z`; when set, Git tags are not read and the patch number is incremented                                                                                                                                                                                                                                               |
+| `nightly_date`           | string  | `""`                 | Overrides the nightly date in `YYYYMMDD` format; otherwise the date is taken from `nightly.YYYYMMDD`, falling back to the current day                                                                                                                                                                                                           |
+| `nightly_fallback`       | string  | `zero`               | Strategy when no stable tag is found; see below                                                                                                                                                                                                                                                                                                 |
+| `fetch_tags`             | boolean | `true`               | Whether to attempt `git fetch --tags --quiet --force`; failures only produce a warning and local tags are still used                                                                                                                                                                                                                            |
+| `allow_existing_nightly` | boolean | `false`              | During validation, whether to allow an existing nightly tag of the same name; has no effect on other channels                                                                                                                                                                                                                                   |
+| `config_file`            | string  | `""`                 | Config file path; only `.yml` / `.yaml` are supported. When omitted, `.github/release-version.yml` then `.github/release-version.yaml` are probed. A missing file falls back to defaults; an invalid file fails                                                                                                                                 |
 
 Booleans follow Go's `strconv.ParseBool` rules; `true` / `false` are the common forms.
 
@@ -73,7 +74,7 @@ Booleans follow Go's `strconv.ParseBool` rules; `true` / `false` are the common 
 - A missing file (probed or explicit) is **not an error** and defaults still apply — the config file is optional.
 - An existing but invalid file (unknown keys or unparseable lines) fails the action.
 
-Priority (highest to lowest, each overriding the next): `with` parameters > config file `mode` section (`parse:` / `validate:`) > config file global section > built-in defaults.
+Priority (highest to lowest, each overriding the next): `with` parameters > config file `mode` section (`parse:` / `validate:`) > config file global section > built-in defaults. Prefix modes reuse the sections of the same kind: `parse-prefix` reads `parse:`, `validate-prefix` reads `validate:`.
 
 The config file supports the same keys as `with` parameters: `version`, `commit`, `default_nightly`, `nightly_base_version`, `nightly_date`, `nightly_fallback`, `fetch_tags`, `allow_existing_nightly`. `mode` cannot be set in the config file; the Git repository path is determined by the `actions/checkout` location (`GITHUB_WORKSPACE`) and the `workspace` key is not supported. Booleans and `nightly_fallback` values are validated the same way as `with` parameters. The repository root includes three examples: `release-version.example.yml` (all parameters), `release-version.nightly.example.yml` (scheduled nightly), and `release-version.timestamp.example.yml` (empty-version timestamp).
 
@@ -125,6 +126,31 @@ Only takes effect when `nightly_base_version` is not set and the repository has 
 
 Plain version parsing does not require a Git repository. A Git repository is only needed when the input is `nightly` / `nightly.YYYYMMDD` and `nightly_base_version` is not set. When no nightly date is specified, `TZ` is used first, then the runtime's local timezone, falling back to UTC if neither is available.
 
+## parse-prefix mode
+
+`parse-prefix` shares the logic and output rules of `parse` while additionally supporting `name-version` version numbers for sub-project / monorepo scenarios. An empty `version` fails immediately; no timestamp or nightly is generated.
+
+### Version rules
+
+1. All whitespace is removed from the input.
+2. The input must split into `name` and `version` parts: the name comes first, and the version part is `[vV]X.Y.Z` or `X.Y.Z` (at least two numeric segments), optionally with suffixes like `-rc.1` / `+build`. The name allows letters, digits, and `.`, `_`, `+`, `-`.
+3. If the version part does not start with `v` / `V`, a lowercase `v` is prepended; an existing uppercase `V` is preserved.
+4. Prerelease channel detection matches `parse`.
+5. For inputs like `name-nightly` / `name-nightly.YYYYMMDD`, nightly is derived using the `parse` rules, but the base version is looked up only among tags with the same prefix (`name-vX.Y.Z`), and the produced tag keeps the prefix.
+6. `nightly_base_version` still takes a bare `X.Y.Z`, independent of the prefix.
+
+| Input                  | Output tag                            | prerelease | channel   | name     |
+|------------------------|---------------------------------------|------------|-----------|----------|
+| `lib-v1.2.3`           | `lib-v1.2.3`                          | `false`    | `stable`  | `lib`    |
+| `lib-1.2.3`            | `lib-v1.2.3`                          | `false`    | `stable`  | `lib`    |
+| `lib-V1.2.3`           | `lib-V1.2.3`                          | `false`    | `stable`  | `lib`    |
+| `lib-1.2.3-rc.1`       | `lib-v1.2.3-rc.1`                     | `true`     | `rc`      | `lib`    |
+| `my-app-v1.2.3`        | `my-app-v1.2.3`                       | `false`    | `stable`  | `my-app` |
+| `lib-nightly`          | Derived automatically (`lib-v*` only) | `true`     | `nightly` | `lib`    |
+| `lib-nightly.20261128` | Derived with the given date           | `true`     | `nightly` | `lib`    |
+
+The `tag` output keeps the full prefixed tag; `version` / `version_base` / `version_pkg` contain only the version part (name and `v` prefix removed). Nightly derivation and stable-version ordering are scoped to tags with the same prefix: when the repository has both `lib-v1.2.3` and `app-v5.0.0`, `lib-nightly` derives base version `1.2.4` and ignores `app-v5.0.0`.
+
 ## Outputs
 
 Read with `${{ steps.<step-id>.outputs.<output-name> }}`.
@@ -148,6 +174,9 @@ Before execution, every mode prints the resolved input parameters to standard er
 | `commit_full`  | Same as `head_commit`                                                                      |
 | `commit_short` | Short SHA of the current `HEAD`, when the workspace can read Git HEAD                      |
 | `nightly_base` | Only for automatic nightly derivation; the incremented base version                        |
+| `name`         | Only for `parse-prefix`: the name prefix, e.g. `lib` for `lib-v1.2.3`                      |
+
+In `parse-prefix` mode the other fields keep their meaning but are computed from the split version part.
 
 ### validate
 
@@ -162,6 +191,8 @@ Outputs are produced only when validation succeeds.
 | `latest_stable` | Numerically largest stable tag, or `""` if none                                   |
 | `tag_commit`    | Full commit SHA the tag points to, or `""` if the tag does not exist              |
 | `head_commit`   | Full SHA of the current `HEAD`                                                    |
+
+`validate-prefix` shares the validation rules and outputs of `validate`, but the input must be a `name-version` form (e.g. `lib-v1.2.3`); duplicate tag detection and stable-version ordering only consider tags with the same prefix: `lib-v9.9.9` is compared only against `lib-vX.Y.Z`, and tags like `app-v*` are excluded. Validation outputs do not include `name`; the prefix is part of the tag.
 
 ## Configuration examples
 
@@ -259,6 +290,28 @@ To derive a nightly, set `version: nightly` explicitly in the `parse` step; for 
 
 The output is `v1.2.10-nightly.20261128` with `nightly_base` of `1.2.10`.
 
+### Parse and validate a prefixed sub-project version
+
+```yaml
+- name: Resolve sub-project version
+  id: resolve
+  uses: dtapps/release-version-action@main
+  with:
+    mode: parse-prefix
+    version: lib-nightly
+    fetch_tags: true
+
+- name: Validate sub-project version and tag
+  id: validate
+  uses: dtapps/release-version-action@main
+  with:
+    mode: validate-prefix
+    version: ${{ steps.resolve.outputs.tag }}
+    fetch_tags: true
+```
+
+When the repository contains both `lib-v1.2.3` and `app-v5.0.0`, `lib-nightly` derives `lib-v1.2.4-nightly.YYYYMMDD` and `name` outputs `lib`; `validate-prefix` scopes duplicate tag detection and ordering to `lib-*` tags.
+
 ## Validation rules
 
 - Fails if a stable, `rc`, `beta`, or `alpha` tag of the same name already exists.
@@ -290,6 +343,14 @@ go test ./...
 
 A Docker Action injects `with` parameters as `INPUT_*` environment variables and writes step outputs to the file specified by `GITHUB_OUTPUT`. For local runs, simulate these two variables and set `GITHUB_WORKSPACE` to point to a Git repository.
 
+Resolving a prefixed version locally:
+
+```bash
+INPUT_MODE=parse-prefix \
+INPUT_VERSION=lib-v1.2.3 \
+  ./release-version-action
+```
+
 ### Using as a Go library
 
 The core version parsing and validation logic is extracted into `pkg/version`. The package does not read `INPUT_*` environment variables or config files and can be imported directly by other Go programs:
@@ -304,6 +365,9 @@ import (
 // Parse a plain version; no Git repository required
 resolved, err := version.ResolveVersion("v1.2.3-rc.1", version.ResolveOptions{}, nil)
 
+// Parse a prefixed version (e.g. a monorepo sub-project tag)
+prefixed, err := version.ResolveVersionPrefixed("lib-v1.2.3", version.ResolveOptions{}, nil)
+
 // Validate a version and tag in a Git repository
 repo := version.NewGitRepository("/path/to/repository")
 result, err := version.ValidateVersion("v1.2.4", version.ValidateOptions{
@@ -312,13 +376,15 @@ result, err := version.ValidateVersion("v1.2.4", version.ValidateOptions{
 ```
 
 - `ResolveVersion`: normalizes the version, detects the channel, and derives nightly; with empty input, generates a timestamp version in the local timezone.
-- `ValidateVersion`: validates duplicate tags and stable-version ordering. Passing bare `nightly` fails; resolve a concrete tag first.
+- `ResolveVersionPrefixed`: parses `name-version` forms (e.g. `lib-v1.2.3`, `lib-nightly`); nightly derivation only considers tags with the same prefix, and empty input fails.
+- `ValidateVersion`: validates duplicate tags and stable-version ordering. Passing bare `nightly` fails; resolve a concrete tag first. With `ValidateOptions.Prefixed` set to `true`, validation follows the prefix rules.
 - `NewGitRepository`: a `Repository` implementation backed by local `git` commands; you can also implement `Repository` / `TagReader` to connect other data sources.
 - `IsNightlyKeyword`: checks whether the input is `nightly` / `nightly.YYYYMMDD`.
+- `IsPrefixedNightlyKeyword`: checks whether the input is a `lib-nightly` / `lib-nightly.YYYYMMDD` form.
 - `LocalLocation` / `FormatTimestampVersion`: timezone and timestamp-version utilities.
 - `ParseCreatedAt` / `DisplayTime`: parse times and format them as dates in a specified timezone.
 
-`parse` / `validate` mode selection, `INPUT_*` environment variables, config file reading, and `GITHUB_OUTPUT` output remain in the `main` package as the Action shell.
+`parse` / `parse-prefix` / `validate` / `validate-prefix` mode selection, `INPUT_*` environment variables, config file reading, and `GITHUB_OUTPUT` output remain in the `main` package as the Action shell.
 
 ## License
 

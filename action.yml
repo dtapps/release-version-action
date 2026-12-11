@@ -7,12 +7,13 @@ branding:
 
 inputs:
   mode:
-    description: '运行模式：parse / validate'
+    description: '运行模式：parse / parse-prefix / validate / validate-prefix；prefix 模式按「名称-版本」形式（如 lib-v1.2.3）解析，nightly 与新旧比较只看同前缀
+      tag'
     required: true
     default: 'parse'
   version:
-    description: '待解析或校验的版本号；为空或全是空白时：default_nightly: false（默认）按本地时区生成 vYYYYMMDDHHmmss（如 v20260407144938）；default_nightly:
-      true 推导 nightly（等价于显式传 nightly）'
+    description: '待解析或校验的版本号；parse/validate 模式为空或全是空白时：default_nightly: false（默认）按本地时区生成 vYYYYMMDDHHmmss（如 v20260407144938）；default_nightly:
+      true 推导 nightly（等价于显式传 nightly）；prefix 模式必须传「名称-版本」形式（如 lib-v1.2.3），不能为空'
     required: false
     default: ''
   commit:
@@ -49,6 +50,8 @@ inputs:
     default: ''
 
 outputs:
+  name:
+    description: '仅 parse-prefix：名称前缀（如 lib-v1.2.3 中的 lib）'
   tag:
     description: '归一化后的 Git Tag / Release 版本号'
   version:

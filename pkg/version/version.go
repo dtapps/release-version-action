@@ -30,6 +30,8 @@ type Version struct {
 	VersionPkg  string
 	NightlyBase string
 	PreNote     string
+	// Name 是名称前缀（如 lib-v1.2.3 中的 lib），不带前缀的解析结果为空。
+	Name string
 }
 
 // TagReader 提供 Git Tag 列表，便于测试或接入自定义数据源。
@@ -44,6 +46,11 @@ var (
 	versionCorePattern    = regexp.MustCompile(`^[vV]([0-9]+)\.([0-9]+)\.([0-9]+)(?:$|-)`)
 	packagingCorePattern  = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)`)
 	prereleaseBasePattern = regexp.MustCompile(`(?i)^[vV]([0-9]+\.[0-9]+\.[0-9]+)-(?:rc|beta|alpha|nightly)(?:[.-][0-9A-Za-z.-]*)?$`)
+	// prefixedVersionPattern 匹配「名称-版本」形式：名称在前，版本部分为
+	// [vV]X.Y.Z 或 X.Y.Z（至少两段数字），可再带 -rc.1 / +build 等后缀。
+	prefixedVersionPattern = regexp.MustCompile(`^(.+)-([vV]?[0-9]+(?:\.[0-9]+)+(?:[-+][0-9A-Za-z._+-]+)?)$`)
+	// prefixedNightlyPattern 匹配「名称-nightly」与「名称-nightly.YYYYMMDD」形式。
+	prefixedNightlyPattern = regexp.MustCompile(`^(.+)-(?i:nightly)(?:\.([0-9]{8}))?$`)
 )
 
 // ResolveVersion 归一化并解析版本号；输入为空时按本地时区生成 vYYYYMMDDHHmmss。
@@ -55,7 +62,7 @@ func ResolveVersion(input string, opts ResolveOptions, tags TagReader) (Version,
 	}
 
 	if isNightlyKeyword(input) {
-		return resolveNightly(input, opts, tags)
+		return resolveNightly("", nightlyInputDate(input), opts, tags)
 	}
 	if !allowedVersionPattern.MatchString(input) {
 		return Version{}, fmt.Errorf("版本号含非法字符（只允许字母、数字、. _ + -）: %s", input)
@@ -68,9 +75,42 @@ func ResolveVersion(input string, opts ResolveOptions, tags TagReader) (Version,
 	return versionFromTag(tag), nil
 }
 
+// ResolveVersionPrefixed 解析带名称前缀的版本号（如 lib-v1.2.3、lib-1.2.3-rc.1）。
+// 输入为 lib-nightly / lib-nightly.YYYYMMDD 时按 opts 与 tags 推导 nightly 版本，
+// 且基版本只从同前缀（lib-vX.Y.Z）的 tag 中查找；nightly_base_version 仍按 X.Y.Z 传裸版本。
+// 空版本直接报错：前缀模式必须提供「名称-版本」形式的版本号。
+func ResolveVersionPrefixed(input string, opts ResolveOptions, tags TagReader) (Version, error) {
+	input = normalizeInput(input)
+	if input == "" {
+		return Version{}, fmt.Errorf("前缀模式需要版本号，例如 lib-v1.2.3")
+	}
+
+	if name, date, ok := splitPrefixedNightly(input); ok {
+		return resolveNightly(name, date, opts, tags)
+	}
+	name, ver, ok := splitPrefixedVersion(input)
+	if !ok {
+		return Version{}, fmt.Errorf("版本号不是 名称-版本 形式（如 lib-v1.2.3）: %s", input)
+	}
+	if !allowedVersionPattern.MatchString(name) {
+		return Version{}, fmt.Errorf("名称前缀含非法字符（只允许字母、数字、. _ + -）: %s", name)
+	}
+
+	if !strings.HasPrefix(ver, "v") && !strings.HasPrefix(ver, "V") {
+		ver = "v" + ver
+	}
+	return versionFromTagPrefixed(name, ver), nil
+}
+
 // IsNightlyKeyword 判断输入（忽略空白）是否为 nightly 或 nightly.YYYYMMDD。
 func IsNightlyKeyword(input string) bool {
 	return isNightlyKeyword(normalizeInput(input))
+}
+
+// IsPrefixedNightlyKeyword 判断输入（忽略空白）是否为 lib-nightly 或 lib-nightly.YYYYMMDD 形式。
+func IsPrefixedNightlyKeyword(input string) bool {
+	_, _, ok := splitPrefixedNightly(normalizeInput(input))
+	return ok
 }
 
 func normalizeInput(input string) string {
@@ -82,13 +122,42 @@ func normalizeInput(input string) string {
 	}, input)
 }
 
-func resolveNightly(input string, opts ResolveOptions, tags TagReader) (Version, error) {
+func isNightlyKeyword(input string) bool {
+	lower := strings.ToLower(input)
+	return lower == "nightly" || strings.HasPrefix(lower, "nightly.")
+}
+
+// nightlyInputDate 从 nightly / nightly.YYYYMMDD 输入中提取日期部分，无日期时返回空串。
+func nightlyInputDate(input string) string {
+	lower := strings.ToLower(input)
+	if strings.HasPrefix(lower, "nightly.") {
+		return lower[len("nightly."):]
+	}
+	return ""
+}
+
+func splitPrefixedNightly(input string) (string, string, bool) {
+	match := prefixedNightlyPattern.FindStringSubmatch(input)
+	if match == nil {
+		return "", "", false
+	}
+	return match[1], match[2], true
+}
+
+func splitPrefixedVersion(input string) (string, string, bool) {
+	match := prefixedVersionPattern.FindStringSubmatch(input)
+	if match == nil {
+		return "", "", false
+	}
+	return match[1], match[2], true
+}
+
+// resolveNightly 推导 nightly 版本；name 为空表示不带名称前缀，
+// 非空时基版本只从同前缀 tag 中查找，产出的 tag 也带上该前缀。
+func resolveNightly(name, inputDate string, opts ResolveOptions, tags TagReader) (Version, error) {
 	datePart := opts.NightlyDate
 	if datePart == "" {
-		lower := strings.ToLower(input)
-		if strings.HasPrefix(lower, "nightly.") {
-			datePart = lower[len("nightly."):]
-		}
+		datePart = inputDate
 	}
 	if datePart == "" {
 		datePart = formatNightlyDate(time.Now())
@@ -97,7 +166,7 @@ func resolveNightly(input string, opts ResolveOptions, tags TagReader) (Version,
 		return Version{}, fmt.Errorf("nightly 日期不是 YYYYMMDD: %s", datePart)
 	}
 
-	base, bump, err := nightlyBase(opts, tags)
+	base, bump, err := nightlyBase(name, opts, tags)
 	if err != nil {
 		return Version{}, err
 	}
@@ -110,7 +179,17 @@ func resolveNightly(input string, opts ResolveOptions, tags TagReader) (Version,
 		}
 	}
 
-	version := versionFromTag(fmt.Sprintf("v%s-nightly.%s", next, datePart))
+	prefix := ""
+	if name != "" {
+		prefix = name + "-"
+	}
+	tag := fmt.Sprintf("%sv%s-nightly.%s", prefix, next, datePart)
+	var version Version
+	if name != "" {
+		version = versionFromTagPrefixed(name, strings.TrimPrefix(tag, prefix))
+	} else {
+		version = versionFromTag(tag)
+	}
 	version.NightlyBase = next
 	version.PreNote = fmt.Sprintf("版本号: %s（%s，prerelease=%s，channel=nightly，基版本 %s）", version.Tag, version.VersionType, boolString(version.Prerelease), next)
 	return version, nil
@@ -120,7 +199,8 @@ func formatNightlyDate(now time.Time) string {
 	return now.In(LocalLocation()).Format("20060102")
 }
 
-func nightlyBase(opts ResolveOptions, tags TagReader) (string, bool, error) {
+// nightlyBase 确定 nightly 基版本；name 非空时只在同前缀 tag 中查找。
+func nightlyBase(name string, opts ResolveOptions, tags TagReader) (string, bool, error) {
 	if opts.NightlyBaseVersion != "" {
 		base, ok := parseBareVersion(opts.NightlyBaseVersion)
 		if !ok {
@@ -136,8 +216,8 @@ func nightlyBase(opts ResolveOptions, tags TagReader) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("读取 Git tag 失败: %w", err)
 	}
-	if latest, ok := latestStableTag(allTags); ok {
-		base, _ := parseBareVersion(latest)
+	if latest, ok := latestStableTag(allTags, name); ok {
+		base, _ := parseBareVersion(strings.TrimPrefix(latest, namePrefix(name)))
 		return base, true, nil
 	}
 
@@ -145,23 +225,31 @@ func nightlyBase(opts ResolveOptions, tags TagReader) (string, bool, error) {
 	case "error":
 		return "", false, fmt.Errorf("找不到任何正式版 tag（vX.Y.Z），推不出 nightly 版本号")
 	case "prerelease":
-		if latest, ok := latestPrereleaseTag(allTags); ok {
+		if latest, ok := latestPrereleaseTag(allTags, name); ok {
 			return latest, false, nil
 		}
 		return "0.0.0", true, nil
 	case "prerelease_bump":
-		if latest, ok := latestPrereleaseTag(allTags); ok {
+		if latest, ok := latestPrereleaseTag(allTags, name); ok {
 			return latest, true, nil
 		}
 		return "0.0.0", true, nil
 	case "prerelease_or_zero":
-		if latest, ok := latestPrereleaseTag(allTags); ok {
+		if latest, ok := latestPrereleaseTag(allTags, name); ok {
 			return latest, false, nil
 		}
 		return "0.0.0", false, nil
 	default:
 		return "0.0.0", true, nil
 	}
+}
+
+// namePrefix 返回名称前缀对应的 tag 前缀（如 lib-），name 为空时返回空串。
+func namePrefix(name string) string {
+	if name == "" {
+		return ""
+	}
+	return name + "-"
 }
 
 func versionFromTag(tag string) Version {
@@ -186,6 +274,15 @@ func versionFromTag(tag string) Version {
 	return version
 }
 
+// versionFromTagPrefixed 从「名称-版本」构造 Version；Bare 只含版本部分（去掉名称与 v 前缀）。
+func versionFromTagPrefixed(name, ver string) Version {
+	version := versionFromTag(name + "-" + ver)
+	version.Name = name
+	version.Bare = strings.TrimPrefix(strings.TrimPrefix(ver, "v"), "V")
+	version.VersionBase, version.VersionPkg = packagingVersions(version.Bare)
+	return version
+}
+
 func packagingVersions(bare string) (string, string) {
 	base := bare
 	if match := packagingCorePattern.FindStringSubmatch(bare); match != nil {
@@ -198,11 +295,6 @@ func packagingVersions(bare string) (string, string) {
 		base += ".0"
 	}
 	return base, strings.ReplaceAll(bare, "-", "~")
-}
-
-func isNightlyKeyword(input string) bool {
-	lower := strings.ToLower(input)
-	return lower == "nightly" || strings.HasPrefix(lower, "nightly.")
 }
 
 func parseBareVersion(input string) (string, bool) {
@@ -261,11 +353,16 @@ func incrementPatch(base string) (string, error) {
 	return parts[0] + "." + parts[1] + "." + patch.Add(patch, big.NewInt(1)).String(), nil
 }
 
-func latestStableTag(tags []string) (string, bool) {
+// latestStableTag 找出最新的正式版 tag；name 非空时只看 name-vX.Y.Z 形式的同前缀 tag。
+func latestStableTag(tags []string, name string) (string, bool) {
+	prefix := namePrefix(name)
 	var latest string
 	var latestVersion [3]*big.Int
 	for _, tag := range tags {
-		version, ok := parseStableVersion(tag)
+		if prefix != "" && !strings.HasPrefix(tag, prefix) {
+			continue
+		}
+		version, ok := parseStableVersion(strings.TrimPrefix(tag, prefix))
 		if !ok {
 			continue
 		}
@@ -277,11 +374,16 @@ func latestStableTag(tags []string) (string, bool) {
 	return latest, latest != ""
 }
 
-func latestPrereleaseTag(tags []string) (string, bool) {
+// latestPrereleaseTag 找出最新的预发布 tag 的裸版本；name 非空时只看同前缀 tag。
+func latestPrereleaseTag(tags []string, name string) (string, bool) {
+	prefix := namePrefix(name)
 	var latest string
 	var latestVersion [3]*big.Int
 	for _, tag := range tags {
-		match := prereleaseBasePattern.FindStringSubmatch(tag)
+		if prefix != "" && !strings.HasPrefix(tag, prefix) {
+			continue
+		}
+		match := prereleaseBasePattern.FindStringSubmatch(strings.TrimPrefix(tag, prefix))
 		if match == nil {
 			continue
 		}

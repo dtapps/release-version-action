@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	modeParse    = "parse"
-	modeValidate = "validate"
+	modeParse          = "parse"
+	modeParsePrefix    = "parse-prefix"
+	modeValidate       = "validate"
+	modeValidatePrefix = "validate-prefix"
 )
 
 const defaultConfigPath = ".github/release-version.yml"
@@ -75,12 +77,12 @@ type fileConfig struct {
 	Validate     *fileSettings `yaml:"validate"`
 }
 
-// section 返回与运行模式对应的分段；mode 无效时返回 nil。
+// section 返回与运行模式对应的分段；前缀模式沿用 parse/validate 分段，mode 无效时返回 nil。
 func (c fileConfig) section(mode string) *fileSettings {
 	switch mode {
-	case modeParse:
+	case modeParse, modeParsePrefix:
 		return c.Parse
-	case modeValidate:
+	case modeValidate, modeValidatePrefix:
 		return c.Validate
 	}
 	return nil
@@ -199,8 +201,10 @@ func readSettings() (settings, error) {
 	var errs []string
 
 	mode := os.Getenv("INPUT_MODE")
-	if mode != modeParse && mode != modeValidate {
-		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / validate，当前值: %q", mode))
+	switch mode {
+	case modeParse, modeParsePrefix, modeValidate, modeValidatePrefix:
+	default:
+		errs = append(errs, fmt.Sprintf("INPUT_MODE 必须是 parse / parse-prefix / validate / validate-prefix，当前值: %q", mode))
 	}
 
 	inputConfigFile := strings.TrimSpace(os.Getenv("INPUT_CONFIG_FILE"))
@@ -226,9 +230,12 @@ func readSettings() (settings, error) {
 	cfg.allowExistingNightly = boolSetting(resolved, "allow_existing_nightly", &errs)
 
 	if strings.TrimSpace(cfg.version) == "" {
-		if cfg.defaultNightly {
+		switch {
+		case mode == modeParsePrefix || mode == modeValidatePrefix:
+			errs = append(errs, "前缀模式需要 version，例如 lib-v1.2.3")
+		case cfg.defaultNightly:
 			cfg.version = "nightly"
-		} else {
+		default:
 			cfg.version = version.FormatTimestampVersion(time.Now())
 		}
 	}

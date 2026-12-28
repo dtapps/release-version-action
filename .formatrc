@@ -18,6 +18,8 @@ YAML_TARGETS=(
   "release-version.example.yml"
   "release-version.nightly.example.yml"
   "release-version.timestamp.example.yml"
+  "Taskfile.check.yml"
+  "Taskfile.yml"
 )
 YAML_EXCLUDES=()
 
